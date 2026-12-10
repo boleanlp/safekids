@@ -38,6 +38,9 @@ public class Tg
     public Task Edit(long chat, long messageId, string text) =>
         Call("editMessageText", new { chat_id = chat, message_id = messageId, text });
 
+    public Task Edit(long chat, long messageId, string text, object markup) =>
+        Call("editMessageText", new { chat_id = chat, message_id = messageId, text, reply_markup = markup });
+
     public Task Delete(long chat, long messageId) =>
         Call("deleteMessage", new { chat_id = chat, message_id = messageId });
 

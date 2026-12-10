@@ -120,7 +120,56 @@ public class Schedule
         return null;
     }
 
-    static string Hm(int m) => $"{m / 60:00}:{m % 60:00}";
+    /// Обратно в текст для config.json (соседние дни с одинаковым временем склеиваются).
+    public string ToText()
+    {
+        var parts = new List<string>();
+        int i = 0;
+        while (i < 7)
+        {
+            int j = i;
+            while (j + 1 < 7 && Days[j + 1].SequenceEqual(Days[i])) j++;
+            if (Days[i].Count > 0)
+            {
+                var days = i == j ? Short[i] : $"{Short[i]}-{Short[j]}";
+                parts.Add(days + " " + string.Join(", ", Days[i].Select(w => $"{Hm(w.start)}-{Hm(w.end)}")));
+            }
+            i = j + 1;
+        }
+        return parts.Count == 0 ? "пн-вс закрыто" : string.Join("; ", parts);
+    }
+
+    public Schedule Clone()
+    {
+        var c = new Schedule();
+        for (int d = 0; d < 7; d++) c.Days[d].AddRange(Days[d]);
+        return c;
+    }
+
+    /// Ставит одинаковые интервалы на дни из маски (бит 0 = пн ... бит 6 = вс).
+    public void SetDays(int mask, IEnumerable<(int start, int end)> windows)
+    {
+        var list = windows.ToList();
+        for (int d = 0; d < 7; d++)
+            if ((mask & (1 << d)) != 0) { Days[d].Clear(); Days[d].AddRange(list); Days[d].Sort(); }
+    }
+
+    /// Разбирает только время, например "15:00-19:00, 20:00-21:00" или "закрыто".
+    public static List<(int start, int end)> ParseTimes(string text, out string error)
+    {
+        var s = Parse("пн " + text.Trim(), out error);
+        return s?.Days[0];
+    }
+
+    public static string MaskText(int mask) => mask switch
+    {
+        127 => "все дни",
+        31 => "будни (пн–пт)",
+        96 => "выходные (сб, вс)",
+        _ => string.Join(", ", Enumerable.Range(0, 7).Where(d => (mask & (1 << d)) != 0).Select(d => Short[d]))
+    };
+
+    public static string Hm(int m) => $"{m / 60:00}:{m % 60:00}";
 
     public string DayText(int d) =>
         Days[d].Count == 0 ? "закрыто" : string.Join(", ", Days[d].Select(w => $"{Hm(w.start)}–{Hm(w.end)}"));

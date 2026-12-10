@@ -374,6 +374,11 @@ public class AgentContext : ApplicationContext
                 await tg.Answer(cqId, "Отказано");
                 await tg.Edit(chat, msgId, $"{original}\n❌ Отказано");
             }
+            else if (p[0] is "sd" or "st" or "sc" or "su" or "sb")
+            {
+                await tg.Answer(cqId, "");
+                await ScheduleCallback(chat, msgId, p);
+            }
             else await tg.Answer(cqId, "");
             return;
         }
@@ -414,20 +419,14 @@ public class AgentContext : ApplicationContext
         }
         else if (lower.StartsWith("📅") || cmd == "/schedule")
         {
-            if (arg.Length == 0)
+            awaitingTimes.Remove(chat);
+            // Кнопка «📅 Расписание» присылает текст с словом «Расписание» — это не новое расписание.
+            if (cmd != "/schedule" || arg.Length == 0)
             {
-                await tg.Send(chat, "Расписание (когда компьютер открыт):\n" + sched.Describe() +
-                    "\n\nЧтобы изменить, отправьте, например:\n/schedule пн-пт 15:00-19:00; сб,вс 10:00-20:00", Tg.ParentKeyboard);
+                await tg.Send(chat, ScheduleText("Расписание (когда компьютер открыт):") + "\n\nКакие дни изменить?", DaysKeyboard());
                 return;
             }
-            var s = Schedule.Parse(arg, out var err);
-            if (s == null) { await tg.Send(chat, "❗ " + err); return; }
-            cfg.Schedule = arg;
-            try { SaveConfig(); }
-            catch (Exception e) { await tg.Send(chat, "Не удалось сохранить: " + e.Message); return; }
-            sched = s;
-            Tick();
-            await tg.Send(chat, "✅ Новое расписание:\n" + s.Describe(), Tg.ParentKeyboard);
+            await ReplaceSchedule(chat, arg);
         }
         else if (cmd == "/pin")
         {
@@ -447,6 +446,24 @@ public class AgentContext : ApplicationContext
             catch (Exception e) { await tg.Send(chat, "Не удалось запросить обновление: " + e.Message); return; }
             await tg.Send(chat, $"🔄 Сейчас версия {Updater.CurrentText}. Проверяю обновления, ответ придёт в течение 10 минут.", Tg.ParentKeyboard);
         }
+        else if (awaitingTimes.TryGetValue(chat, out int mask) && !text.StartsWith("/"))
+        {
+            var times = Schedule.ParseTimes(text, out var err);
+            if (times == null)
+            {
+                await tg.Send(chat, "❗ Не понял время. Напишите, например: 15:00-19:00 или 14:00-16:00, 18:00-20:00. Или «закрыто».");
+                return;
+            }
+            awaitingTimes.Remove(chat);
+            var ns = sched.Clone();
+            ns.SetDays(mask, times);
+            if (!await SaveSchedule(chat, ns)) return;
+            await tg.Send(chat, ScheduleText("✅ Сохранено. Расписание:") + "\n\nИзменить ещё?", DaysKeyboard());
+        }
+        else if (!text.StartsWith("/") && Schedule.Parse(text, out _) != null)
+        {
+            await ReplaceSchedule(chat, text);
+        }
         else
         {
             await tg.Send(chat,
@@ -459,6 +476,99 @@ public class AgentContext : ApplicationContext
                 "🔄 /update — проверить обновление программы\n\n" +
                 "Когда ребёнок попросит время, здесь появятся кнопки.", Tg.ParentKeyboard);
         }
+    }
+
+    // ---------- расписание из бота ----------
+
+    readonly Dictionary<long, int> awaitingTimes = new();
+
+    string ScheduleText(string title) => title + "\n" + sched.Describe();
+
+    static object DaysKeyboard()
+    {
+        object B(string t, int mask) => Tg.Btn(t, $"sd:{mask}");
+        return new
+        {
+            inline_keyboard = new[]
+            {
+                new[] { B("пн", 1), B("вт", 2), B("ср", 4), B("чт", 8), B("пт", 16) },
+                new[] { B("сб", 32), B("вс", 64) },
+                new[] { B("Будни", 31), B("Выходные", 96), B("Все дни", 127) },
+            }
+        };
+    }
+
+    static object TimesKeyboard(int mask)
+    {
+        object T(string label, int a, int b) => Tg.Btn(label, $"st:{mask}:{a}:{b}");
+        return new
+        {
+            inline_keyboard = new[]
+            {
+                new[] { T("15:00–19:00", 900, 1140), T("16:00–20:00", 960, 1200) },
+                new[] { T("10:00–20:00", 600, 1200), T("09:00–21:00", 540, 1260) },
+                new[] { T("Весь день", 0, 1440), Tg.Btn("🚫 Закрыто", $"sc:{mask}") },
+                new[] { Tg.Btn("✏️ Своё время", $"su:{mask}"), Tg.Btn("⬅️ Назад", "sb") },
+            }
+        };
+    }
+
+    async Task ScheduleCallback(long chat, long msgId, string[] p)
+    {
+        int mask = p.Length > 1 && int.TryParse(p[1], out var m) ? m & 127 : 0;
+        switch (p[0])
+        {
+            case "sb":
+                awaitingTimes.Remove(chat);
+                await tg.Edit(chat, msgId, ScheduleText("Расписание (когда компьютер открыт):") + "\n\nКакие дни изменить?", DaysKeyboard());
+                break;
+            case "sd" when mask != 0:
+                await tg.Edit(chat, msgId, $"Дни: {Schedule.MaskText(mask)}.\nСейчас: {sched.DayText(Enumerable.Range(0, 7).First(d => (mask & (1 << d)) != 0))}\n\nКогда компьютер будет открыт?", TimesKeyboard(mask));
+                break;
+            case "su" when mask != 0:
+                awaitingTimes[chat] = mask;
+                await tg.Edit(chat, msgId, $"Дни: {Schedule.MaskText(mask)}.\nНапишите время сообщением, например:\n15:00-19:00\nили два отрезка: 14:00-16:00, 18:00-20:00\nили слово «закрыто».");
+                break;
+            case "st" when mask != 0 && ValidRange(p):
+            case "sc" when mask != 0:
+            {
+                var ns = sched.Clone();
+                if (p[0] == "sc") ns.SetDays(mask, Array.Empty<(int, int)>());
+                else ns.SetDays(mask, new[] { (int.Parse(p[2]), int.Parse(p[3])) });
+                awaitingTimes.Remove(chat);
+                if (!await SaveSchedule(chat, ns)) return;
+                await tg.Edit(chat, msgId, ScheduleText("✅ Сохранено. Расписание:") + "\n\nИзменить ещё?", DaysKeyboard());
+                break;
+            }
+        }
+    }
+
+    static bool ValidRange(string[] p) =>
+        p.Length == 4 && int.TryParse(p[2], out int a) && int.TryParse(p[3], out int b) && a >= 0 && b <= 1440 && a < b;
+
+    async Task<bool> SaveSchedule(long chat, Schedule ns)
+    {
+        var old = cfg.Schedule;
+        cfg.Schedule = ns.ToText();
+        try { SaveConfig(); }
+        catch (Exception e)
+        {
+            cfg.Schedule = old;
+            await tg.Send(chat, "Не удалось сохранить расписание: " + e.Message);
+            return false;
+        }
+        sched = ns;
+        Log.Write("schedule set via telegram: " + cfg.Schedule);
+        Tick();
+        return true;
+    }
+
+    async Task ReplaceSchedule(long chat, string text)
+    {
+        var s = Schedule.Parse(text, out var err);
+        if (s == null) { await tg.Send(chat, "❗ " + err); return; }
+        if (!await SaveSchedule(chat, s)) return;
+        await tg.Send(chat, ScheduleText("✅ Новое расписание:") + "\n\nИзменить ещё?", DaysKeyboard());
     }
 
     string StatusText()
