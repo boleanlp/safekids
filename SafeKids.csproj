@@ -7,7 +7,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>SafeKids</RootNamespace>
     <AssemblyName>SafeKids</AssemblyName>
-    <Version>0.3.1</Version>
+    <Version>0.4.1</Version>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <SelfContained>true</SelfContained>
@@ -23,5 +23,12 @@
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="System.DirectoryServices.AccountManagement" Version="8.0.1" />
+    <PackageReference Include="NAudio.WinMM" Version="2.2.1" />
+    <!-- Распознавание речи. Родные библиотеки Windows кладём внутрь exe ресурсами:
+         служба распаковывает их в ProgramData\SafeKids\public\vosk (см. Speech.cs). -->
+    <PackageReference Include="Vosk" Version="0.3.38" ExcludeAssets="build" GeneratePathProperty="true" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="$(PkgVosk)\build\lib\win-x64\*.dll" LogicalName="vosk/%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

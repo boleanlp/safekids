@@ -13,6 +13,14 @@ public class AgentContext : ApplicationContext
     readonly System.Windows.Forms.Timer timer;
     readonly NotifyIcon tray;
     ToastForm toast;
+    ReadingForm reading;
+
+    /// Сообщения службы (показываются и на экране чтения).
+    public event Action<string> Message;
+    /// Ответ службы на прочитанную страницу.
+    public event Action<AgentEvent> ReadingAnswer;
+    public ReadingStatus Reading => Stale ? null : status?.Reading;
+    bool ReadingOpen => reading != null && !reading.IsDisposed;
 
     public string StatusMessage = "";
     long lastEventId = -1;
@@ -45,6 +53,19 @@ public class AgentContext : ApplicationContext
         tray = new NotifyIcon { Icon = SystemIcons.Shield, Text = "SafeKids", Visible = true };
         var menu = new ContextMenuStrip();
         menu.Items.Add("Сколько осталось?", null, (_, _) => ShowRemaining());
+        menu.Items.Add("📖 Почитать и заработать время", null, (_, _) => OpenReading());
+        var piggy = new ToolStripMenuItem("🐷 Копилка");
+        piggy.DropDownItems.Add("Потратить 15 минут", null, (_, _) => SpendSavings(15));
+        piggy.DropDownItems.Add("Потратить 30 минут", null, (_, _) => SpendSavings(30));
+        piggy.DropDownItems.Add("Потратить всё", null, (_, _) => SpendSavings(0));
+        menu.Items.Add(piggy);
+        menu.Opening += (_, _) =>
+        {
+            var r = Reading;
+            piggy.Visible = r != null && r.Enabled;
+            piggy.Text = r == null ? "🐷 Копилка" : $"🐷 Копилка: {r.SavedMinutes} мин";
+            piggy.Enabled = r != null && r.CanSpend;
+        };
         menu.Items.Add("Попросить ещё 30 минут", null, (_, _) => _ = RequestTime(30));
         menu.Items.Add("Попросить ещё 1 час", null, (_, _) => _ = RequestTime(60));
         tray.ContextMenuStrip = menu;
@@ -73,6 +94,7 @@ public class AgentContext : ApplicationContext
         timer.Stop();
         foreach (var f in forms) f.ForceClose();
         forms.Clear();
+        if (ReadingOpen) reading.Close();
         Cleanup();
         ExitThread();
     }
@@ -94,7 +116,12 @@ public class AgentContext : ApplicationContext
         foreach (var e in status.Events.Where(e => e.Id > lastEventId).OrderBy(e => e.Id))
         {
             lastEventId = e.Id;
-            if (e.User == null || string.Equals(e.User, User, StringComparison.OrdinalIgnoreCase)) Say(e.Text);
+            if (e.User != null && !string.Equals(e.User, User, StringComparison.OrdinalIgnoreCase)) continue;
+            if (e.Ok != null)
+            {
+                if (ReadingOpen) ReadingAnswer?.Invoke(e); else Say(e.Text);
+            }
+            else Say(e.Text);
         }
 
         // Если служба не отвечает — на всякий случай блокируем.
@@ -109,7 +136,11 @@ public class AgentContext : ApplicationContext
                 f.TopMost = true;
                 f.Refresh_();
             }
-            if (Form.ActiveForm is not LockForm && forms.Count > 0) forms[0].Activate();
+            if (ReadingOpen)
+            {
+                if (Form.ActiveForm != reading) { reading.TopMost = true; reading.BringToFront(); reading.Activate(); }
+            }
+            else if (Form.ActiveForm is not LockForm && forms.Count > 0) forms[0].Activate();
             tray.Text = "SafeKids: заблокировано";
         }
         else if (status.UntilUtc != null)
@@ -154,7 +185,8 @@ public class AgentContext : ApplicationContext
     void Say(string text)
     {
         StatusMessage = text;
-        if (!IsLocked) ShowToast(text, false);
+        Message?.Invoke(text);
+        if (!IsLocked && !ReadingOpen) ShowToast(text, false);
         foreach (var f in forms) f.Refresh_();
     }
 
@@ -171,6 +203,39 @@ public class AgentContext : ApplicationContext
         if (IsLocked || status.UntilUtc == null) return;
         var left = status.UntilUtc.Value - DateTime.UtcNow;
         ShowToast($"Компьютер открыт до {status.UntilText} (осталось {(int)Math.Ceiling(left.TotalMinutes)} мин)", true);
+    }
+
+    // ---------- чтение вслух ----------
+
+    public void OpenReading()
+    {
+        var r = Reading;
+        if (r == null || !r.Enabled) { Say("Чтение за время сейчас недоступно."); return; }
+        if (ReadingOpen) { reading.Activate(); return; }
+        toast?.Close();
+        reading = new ReadingForm(this);
+        reading.FormClosed += (_, _) => { reading = null; if (forms.Count > 0) forms[0].Activate(); };
+        reading.Show();
+        reading.Activate();
+    }
+
+    DateTime lastSpendUtc = DateTime.MinValue;
+
+    /// Потратить минуты из копилки (0 — всё).
+    public void SpendSavings(int minutes)
+    {
+        var r = Reading;
+        if (r == null) { Say("Служба SafeKids не отвечает."); return; }
+        if (!r.CanSpend) { Say(r.SpendNote); return; }
+        if ((DateTime.UtcNow - lastSpendUtc).TotalSeconds < 3) return;
+        lastSpendUtc = DateTime.UtcNow;
+        Say(Send(new InboxRequest { Kind = "spend", User = User, Minutes = minutes }) ? "Открываю копилку…" : "Не удалось открыть копилку.");
+    }
+
+    public bool SendReading(InboxRequest req)
+    {
+        req.User = User;
+        return Send(req);
     }
 
     // ---------- запросы к службе ----------
