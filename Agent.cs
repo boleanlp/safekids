@@ -54,6 +54,18 @@ public class AgentContext : ApplicationContext
         var menu = new ContextMenuStrip();
         menu.Items.Add("Сколько осталось?", null, (_, _) => ShowRemaining());
         menu.Items.Add("📖 Почитать и заработать время", null, (_, _) => OpenReading());
+        var piggy = new ToolStripMenuItem("🐷 Копилка");
+        piggy.DropDownItems.Add("Потратить 15 минут", null, (_, _) => SpendSavings(15));
+        piggy.DropDownItems.Add("Потратить 30 минут", null, (_, _) => SpendSavings(30));
+        piggy.DropDownItems.Add("Потратить всё", null, (_, _) => SpendSavings(0));
+        menu.Items.Add(piggy);
+        menu.Opening += (_, _) =>
+        {
+            var r = Reading;
+            piggy.Visible = r != null && r.Enabled;
+            piggy.Text = r == null ? "🐷 Копилка" : $"🐷 Копилка: {r.SavedMinutes} мин";
+            piggy.Enabled = r != null && r.CanSpend;
+        };
         menu.Items.Add("Попросить ещё 30 минут", null, (_, _) => _ = RequestTime(30));
         menu.Items.Add("Попросить ещё 1 час", null, (_, _) => _ = RequestTime(60));
         tray.ContextMenuStrip = menu;
@@ -205,6 +217,19 @@ public class AgentContext : ApplicationContext
         reading.FormClosed += (_, _) => { reading = null; if (forms.Count > 0) forms[0].Activate(); };
         reading.Show();
         reading.Activate();
+    }
+
+    DateTime lastSpendUtc = DateTime.MinValue;
+
+    /// Потратить минуты из копилки (0 — всё).
+    public void SpendSavings(int minutes)
+    {
+        var r = Reading;
+        if (r == null) { Say("Служба SafeKids не отвечает."); return; }
+        if (!r.CanSpend) { Say(r.SpendNote); return; }
+        if ((DateTime.UtcNow - lastSpendUtc).TotalSeconds < 3) return;
+        lastSpendUtc = DateTime.UtcNow;
+        Say(Send(new InboxRequest { Kind = "spend", User = User, Minutes = minutes }) ? "Открываю копилку…" : "Не удалось открыть копилку.");
     }
 
     public bool SendReading(InboxRequest req)

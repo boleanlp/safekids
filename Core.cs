@@ -23,8 +23,10 @@ public class AppConfig
     public int ReadDailyCapMinutes { get; set; } = 60;
     /// Какая доля слов страницы должна совпасть, %.
     public int ReadMatchPercent { get; set; } = 60;
-    /// Когда можно читать за время (чтобы не открывать компьютер ночью).
-    public string ReadHours { get; set; } = "07:00-21:00";
+    /// До скольких можно читать и тратить копилку (копилка обнуляется в полночь).
+    public string ReadUntil { get; set; } = "22:00";
+    /// Можно ли тратить копилку, когда родитель заблокировал компьютер через бот.
+    public bool ReadSpendDuringLock { get; set; } = false;
 }
 
 /// То, что служба сообщает программе ребёнка (папка public, доступна только для чтения).
@@ -77,6 +79,7 @@ public class AppState
     public int ReadMinutesToday { get; set; }
     public int ReadWordsToday { get; set; }
     public int ReadPagesToday { get; set; }
+    public int ReadSavedMinutes { get; set; }
     /// Книга → следующая непрочитанная страница.
     public Dictionary<string, int> BookProgress { get; set; } = new();
 }

@@ -37,6 +37,10 @@ public class ReadingStatus
     public int MinutesPerUnit { get; set; }
     public int Bank { get; set; }
     public int MatchPercent { get; set; }
+    /// Копилка: заработанные минуты, которые ребёнок тратит, когда захочет.
+    public int SavedMinutes { get; set; }
+    public bool CanSpend { get; set; }
+    public string SpendNote { get; set; } = "";
     public List<BookInfo> Books { get; set; } = new();
 }
 
