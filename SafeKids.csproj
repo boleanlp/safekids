@@ -7,7 +7,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>SafeKids</RootNamespace>
     <AssemblyName>SafeKids</AssemblyName>
-    <Version>0.4.1</Version>
+    <Version>0.5.0</Version>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <SelfContained>true</SelfContained>
@@ -15,7 +15,28 @@
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
     <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
     <DebugType>none</DebugType>
+    <!-- Облегчённая сборка: выкидываем неиспользуемые части .NET (WPF и т.п.).
+         Свою программу и WinForms не трогаем (TrimmerRootAssembly), чтобы ничего не сломать. -->
+    <PublishTrimmed>true</PublishTrimmed>
+    <TrimMode>full</TrimMode>
+    <_SuppressWinFormsTrimError>true</_SuppressWinFormsTrimError>
+    <JsonSerializerIsReflectionEnabledByDefault>true</JsonSerializerIsReflectionEnabledByDefault>
+    <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
+    <SuppressTrimAnalysisWarnings>true</SuppressTrimAnalysisWarnings>
+    <InvariantGlobalization>false</InvariantGlobalization>
   </PropertyGroup>
+  <ItemGroup>
+    <TrimmerRootAssembly Include="SafeKids" />
+    <TrimmerRootAssembly Include="System.Windows.Forms" />
+    <TrimmerRootAssembly Include="System.Windows.Forms.Primitives" />
+    <TrimmerRootAssembly Include="System.Drawing.Common" />
+    <TrimmerRootAssembly Include="System.DirectoryServices.AccountManagement" />
+    <TrimmerRootAssembly Include="System.DirectoryServices" />
+    <TrimmerRootAssembly Include="NAudio.Core" />
+    <TrimmerRootAssembly Include="NAudio.WinMM" />
+    <TrimmerRootAssembly Include="Vosk" />
+    <TrimmerRootAssembly Include="System.Text.Json" />
+  </ItemGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.WindowsDesktop.App.WindowsForms" />
     <Using Include="System.Windows.Forms" />
@@ -24,11 +45,8 @@
   <ItemGroup>
     <PackageReference Include="System.DirectoryServices.AccountManagement" Version="8.0.1" />
     <PackageReference Include="NAudio.WinMM" Version="2.2.1" />
-    <!-- Распознавание речи. Родные библиотеки Windows кладём внутрь exe ресурсами:
-         служба распаковывает их в ProgramData\SafeKids\public\vosk (см. Speech.cs). -->
-    <PackageReference Include="Vosk" Version="0.3.38" ExcludeAssets="build" GeneratePathProperty="true" />
-  </ItemGroup>
-  <ItemGroup>
-    <EmbeddedResource Include="$(PkgVosk)\build\lib\win-x64\*.dll" LogicalName="vosk/%(Filename)%(Extension)" />
+    <!-- Распознавание речи. Родные библиотеки Vosk не кладём в exe: служба скачивает их
+         при включённом чтении (см. VoskNative.Download в Speech.cs). -->
+    <PackageReference Include="Vosk" Version="0.3.38" ExcludeAssets="build" />
   </ItemGroup>
 </Project>

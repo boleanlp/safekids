@@ -5,8 +5,9 @@ using NAudio.Wave;
 
 namespace SafeKids;
 
-/// Библиотеки Vosk (распознавание речи без интернета). Они лежат внутри exe;
-/// служба распаковывает их в папку public\vosk, а программа ребёнка загружает оттуда.
+/// Библиотеки Vosk (распознавание речи без интернета). Чтобы exe был легче, их нет внутри:
+/// служба скачивает официальный архив Vosk (проверяя SHA-256) в папку public\vosk,
+/// а программа ребёнка загружает их оттуда.
 public static class VoskNative
 {
     // Порядок важен: сначала зависимости, потом сама библиотека.
@@ -14,19 +15,26 @@ public static class VoskNative
     static IntPtr handle;
     static readonly object L = new();
 
-    /// Служба: распаковать библиотеки из exe (если ещё нет или изменились).
-    public static void Extract()
+    const string Url = "https://github.com/alphacep/vosk-api/releases/download/v0.3.38/vosk-win64-0.3.38.zip";
+    const string Sha256 = "f012d76a5fd29053c682ddbf84794c20130a7a8ad471bce2424dc0649c65aa96";
+
+    /// Служба: скачать библиотеки (~13 МБ), если их ещё нет. Архив проверяется по SHA-256.
+    public static async Task Download()
     {
-        var asm = Assembly.GetExecutingAssembly();
+        if (Ready) return;
         Directory.CreateDirectory(ReadingPaths.VoskDir);
+        byte[] data;
+        using (var http = new HttpClient { Timeout = TimeSpan.FromMinutes(15) })
+            data = await http.GetByteArrayAsync(Url);
+        var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(data)).ToLowerInvariant();
+        if (hash != Sha256) throw new Exception("архив Vosk не прошёл проверку");
+        using var zip = new System.IO.Compression.ZipArchive(new MemoryStream(data));
         foreach (var f in Files)
         {
-            using var s = asm.GetManifestResourceStream("vosk/" + f);
-            if (s == null) { Log.Write("vosk resource missing: " + f); continue; }
+            var entry = zip.Entries.FirstOrDefault(e => e.Name == f) ?? throw new Exception("в архиве нет " + f);
             var target = Path.Combine(ReadingPaths.VoskDir, f);
-            if (File.Exists(target) && new FileInfo(target).Length == s.Length) continue;
             var tmp = target + ".tmp";
-            using (var fs = File.Create(tmp)) s.CopyTo(fs);
+            System.IO.Compression.ZipFileExtensions.ExtractToFile(entry, tmp, true);
             File.Move(tmp, target, true);
         }
     }

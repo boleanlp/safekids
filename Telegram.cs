@@ -49,9 +49,13 @@ public class Tg
         commands = new[]
         {
             new { command = "status", description = "Что сейчас с компьютером" },
-            new { command = "open", description = "Открыть: /open 30 (минуты)" },
-            new { command = "lock", description = "Заблокировать сейчас" },
-            new { command = "schedule", description = "Посмотреть или изменить расписание" },
+            new { command = "give", description = "Добавить минуты к балансу: /give 30" },
+            new { command = "open", description = "Открыть сейчас: /open 30" },
+            new { command = "lock", description = "Наказание: заблокировать до конца дня" },
+            new { command = "hours", description = "Разрешённые часы" },
+            new { command = "limit", description = "Лимит в день: /limit 3ч" },
+            new { command = "closed", description = "Тренировки: /closed вт,чт 17:00-18:30" },
+            new { command = "readcap", description = "Максимум за чтение: /readcap 60" },
             new { command = "pin", description = "Сменить PIN: /pin 1234" },
             new { command = "read", description = "Чтение вслух: итоги и настройки" },
             new { command = "books", description = "Книги для чтения" },
@@ -73,7 +77,7 @@ public class Tg
     {
         keyboard = new[]
         {
-            new[] { new { text = "📊 Статус" }, new { text = "📅 Расписание" } },
+            new[] { new { text = "📊 Статус" }, new { text = "📅 Правила" } },
             new[] { new { text = "🔓 Открыть на 1 час" }, new { text = "🔒 Заблокировать" } },
             new[] { new { text = "📖 Чтение" } },
         },

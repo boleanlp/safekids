@@ -55,8 +55,8 @@ public class SetupForm : Form
         y += 44;
 
         // 3. Расписание
-        Head("3. Когда компьютер открыт");
-        Note("Например: пн-пт 15:00-19:00; сб,вс 10:00-20:00. Дни, которых нет в списке, закрыты весь день.", 24);
+        Head("3. Разрешённые часы");
+        Note("Например: пн-пт 14:30-21:00; сб,вс 11:00-21:00. Лимит в день (3 ч) и тренировки настраиваются в боте.", 24);
         schedule.SetBounds(X, y, W, 50); schedule.Multiline = true; schedule.Text = cfg.Schedule; Controls.Add(schedule);
         y += 56;
         schedPreview.AutoSize = false; schedPreview.SetBounds(X, y, W, 130); schedPreview.Font = new Font("Consolas", 10); Controls.Add(schedPreview);

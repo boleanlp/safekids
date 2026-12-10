@@ -15,8 +15,6 @@ public partial class CoreService
 
     void StartReading()
     {
-        try { VoskNative.Extract(); }
-        catch (Exception e) { Log.Write("vosk extract: " + e.Message); }
         books = BookStore.List();
         _ = Task.Run(ModelLoop);
     }
@@ -27,6 +25,26 @@ public partial class CoreService
     {
         while (!exiting)
         {
+            if (cfg.ReadingEnabled && !VoskNative.Ready)
+            {
+                try
+                {
+                    modelNote = "Готовлю распознавание речи (скачивается ~13 МБ)…";
+                    lastStatusKey = "";
+                    await VoskNative.Download();
+                    modelNote = "";
+                    lastStatusKey = "";
+                    Log.Write("vosk libraries ready");
+                }
+                catch (Exception e)
+                {
+                    Log.Write("vosk download: " + e.Message);
+                    modelNote = "Не удалось скачать распознавание речи. Проверьте интернет, попробую ещё раз позже.";
+                    lastStatusKey = "";
+                    await Task.Delay(TimeSpan.FromMinutes(20));
+                    continue;
+                }
+            }
             if (cfg.ReadingEnabled && !ReadingPaths.ModelReady)
             {
                 try
@@ -87,12 +105,8 @@ public partial class CoreService
         SaveState();
     }
 
-    /// Сегодняшний срок для чтения (по умолчанию 22:00), в UTC.
-    DateTime DeadlineUtc()
-    {
-        int m = ParseHm(cfg.ReadUntil) ?? 22 * 60;
-        return ToUtc(Local(DateTime.UtcNow).Date.AddMinutes(m));
-    }
+    /// Читать за время можно до конца сегодняшних разрешённых часов.
+    DateTime DeadlineUtc() => HoursEndTodayUtc(DateTime.UtcNow) ?? DateTime.MinValue;
 
     static int? ParseHm(string s)
     {
@@ -103,16 +117,16 @@ public partial class CoreService
     }
 
     bool BeforeDeadline() => DateTime.UtcNow < DeadlineUtc();
-    string UntilText => Schedule.Hm(ParseHm(cfg.ReadUntil) ?? 22 * 60);
+    string UntilText => HoursEndTodayUtc(DateTime.UtcNow) is DateTime e ? Hm(e) : "конца разрешённых часов";
 
     /// Почему сейчас нельзя читать за время; null — можно.
     string ReadingBlocker()
     {
         if (!cfg.ReadingEnabled) return "Чтение за время выключено родителем.";
-        if (!VoskNative.Ready) return "Распознавание речи не установлено. Переустановите SafeKids.";
+        if (!VoskNative.Ready) return modelNote.Length > 0 ? modelNote : "Готовлю распознавание речи…";
         if (!ReadingPaths.ModelReady) return modelNote.Length > 0 ? modelNote : "Готовлю распознавание речи…";
         if (st.ForceLockUntilUtc > DateTime.UtcNow) return "Родитель заблокировал компьютер до конца дня. Сегодня чтение за время не работает.";
-        if (!BeforeDeadline()) return $"Читать за время можно до {UntilText}. Приходи завтра!";
+        if (!BeforeDeadline()) return HoursEndTodayUtc(DateTime.UtcNow) == null ? "Сегодня компьютер по расписанию закрыт, читать за время нельзя." : $"Читать за время можно до {UntilText}. Приходи завтра!";
         if (st.ReadMinutesToday >= cfg.ReadDailyCapMinutes) return $"Сегодня уже заработано {cfg.ReadDailyCapMinutes} мин — это максимум на день.";
         if (books.Count == 0) return "Книг пока нет. Попроси родителя отправить книгу в Telegram-бот.";
         return null;
@@ -222,13 +236,11 @@ public partial class CoreService
                             $"Сегодня за чтение: {st.ReadMinutesToday} из {cfg.ReadDailyCapMinutes} мин, {st.ReadPagesToday} стр., {st.ReadWordsToday} слов.");
     }
 
-    /// ЕДИНСТВЕННОЕ место, где заработанные чтением минуты попадают в общее время ребёнка.
-    /// Сейчас (временно) сразу открывает компьютер. Модель «правила времени» должна заменить тело
-    /// на пополнение общего дневного баланса (AddBalance) и вернуть текст для ребёнка.
+    /// Заработанные чтением минуты уже учтены в st.ReadMinutesToday — это часть общего баланса (Service.Time.cs).
     string CreditReading(int minutes)
     {
-        var until = Grant(minutes);
-        return $"Компьютер открыт до {Hm(until)}.";
+        lastStatusKey = "";
+        return BalanceNow();
     }
 
     // ---------- бот ----------
@@ -241,9 +253,8 @@ public partial class CoreService
         else if (a is "off" or "выкл" or "выключить") { cfg.ReadingEnabled = false; SaveConfig(); }
         else if (a.StartsWith("до ") || a.StartsWith("until"))
         {
-            var t = arg.Trim().Split(' ', 2).ElementAtOrDefault(1) ?? "";
-            if (ParseHm(t) == null) { await tg.Send(chat, "Напишите, например: /read до 22:00"); return; }
-            cfg.ReadUntil = t.Trim().Replace('.', ':'); SaveConfig();
+            await tg.Send(chat, "Теперь читать за время можно до конца разрешённых часов (/hours).");
+            return;
         }
         else if (a.Length > 0)
         {
@@ -265,7 +276,7 @@ public partial class CoreService
             $"Сегодня: заработано {st.ReadMinutesToday} из {cfg.ReadDailyCapMinutes} мин, {st.ReadPagesToday} стр., {st.ReadWordsToday} слов.\n" +
             $"Награда: {cfg.ReadMinutesPerUnit} мин за каждые {cfg.ReadWordsPerUnit} слов. Читать за время можно до {UntilText}.\n" +
             $"Книг: {books.Count} (/books).\n\n" +
-            "Изменить:\n/read 200 5 60 — слов, минут, лимит в день\n/read до 22:00 — до скольких можно читать\n/read off или /read on",
+            "Изменить:\n/read 200 5 60 — слов, минут, лимит в день\n/readcap 60 — только лимит в день\n/read off или /read on",
             Tg.ParentKeyboard);
     }
 

@@ -32,6 +32,8 @@ public class AgentContext : ApplicationContext
     public static string User => Environment.UserName;
     public bool HasBot => status != null && status.HasBot && !Stale;
     public bool IsLocked => forms.Count > 0;
+    public bool CanStart => !Stale && status.CanStart;
+    public int LeftMinutes => Stale ? 0 : status.LeftMinutes;
     bool Stale => status == null || DateTime.UtcNow - status.UpdatedUtc > StaleAfter;
 
     public static AgentStatus ReadStatus()
@@ -53,6 +55,7 @@ public class AgentContext : ApplicationContext
         tray = new NotifyIcon { Icon = SystemIcons.Shield, Text = "SafeKids", Visible = true };
         var menu = new ContextMenuStrip();
         menu.Items.Add("Сколько осталось?", null, (_, _) => ShowRemaining());
+        menu.Items.Add("⏸ Закончить (сохранить остаток времени)", null, (_, _) => Stop());
         menu.Items.Add("📖 Почитать и заработать время", null, (_, _) => OpenReading());
         menu.Items.Add("Попросить ещё 30 минут", null, (_, _) => _ = RequestTime(30));
         menu.Items.Add("Попросить ещё 1 час", null, (_, _) => _ = RequestTime(60));
@@ -135,7 +138,7 @@ public class AgentContext : ApplicationContext
         {
             var until = status.UntilUtc.Value;
             var left = until - DateTime.UtcNow;
-            tray.Text = $"SafeKids: открыто до {status.UntilText}";
+            tray.Text = status.Session ? $"SafeKids: осталось {(int)Math.Ceiling(left.TotalMinutes)} мин (до {status.UntilText})" : $"SafeKids: открыто до {status.UntilText}";
             if (warnedFor != until) { warnedFor = until; warned5 = left.TotalMinutes <= 5; warned1 = left.TotalMinutes <= 1; }
             if (!warned5 && left.TotalMinutes <= 5) { warned5 = true; ShowToast($"Осталось 5 минут (до {status.UntilText})", true); }
             if (!warned1 && left.TotalMinutes <= 1) { warned1 = true; ShowToast("Осталась 1 минута! Сохраните игру или работу.", true); }
@@ -190,7 +193,7 @@ public class AgentContext : ApplicationContext
     {
         if (IsLocked || status.UntilUtc == null) return;
         var left = status.UntilUtc.Value - DateTime.UtcNow;
-        ShowToast($"Компьютер открыт до {status.UntilText} (осталось {(int)Math.Ceiling(left.TotalMinutes)} мин)", true);
+        ShowToast($"Компьютер открыт до {status.UntilText} (осталось {(int)Math.Ceiling(left.TotalMinutes)} мин).\nНе нужен? Нажми «Закончить» в меню значка — остаток сохранится.", true);
     }
 
     // ---------- чтение вслух ----------
@@ -234,6 +237,14 @@ public class AgentContext : ApplicationContext
         lastRequestUtc = DateTime.UtcNow;
         Say(Send(new InboxRequest { Kind = "time", User = User, Minutes = minutes }) ? "Отправляю запрос…" : "Не удалось отправить запрос.");
         return Task.CompletedTask;
+    }
+
+    public void Start() => Say(Send(new InboxRequest { Kind = "start", User = User }) ? "Запускаю…" : "Не удалось связаться со службой.");
+
+    public void Stop()
+    {
+        if (IsLocked || !status.Session) { Say("Сейчас время не идёт."); return; }
+        Send(new InboxRequest { Kind = "stop", User = User });
     }
 
     /// Возвращает текст для строки под полем PIN. Ответ службы придёт отдельным сообщением.

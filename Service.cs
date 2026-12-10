@@ -65,6 +65,7 @@ public partial class CoreService
         }
         try { tz = TimeZoneInfo.FindSystemTimeZoneById(cfg.TimeZoneId); }
         catch { tz = TimeZoneInfo.Local; }
+        LoadTimeModel();
     }
 
     void SaveConfig()
@@ -96,7 +97,14 @@ public partial class CoreService
     {
         if (st.ForceLockUntilUtc > nowUtc) return (true, null);
         var local = Local(nowUtc);
-        DateTime? end = sched.IsAllowed(local) ? ToUtc(sched.CurrentWindowEnd(local)!.Value) : null;
+        DateTime? end = null;
+        // Открыто, только пока ребёнок «играет»: до конца разрешённых часов или до конца баланса.
+        if (st.Session && eff.IsAllowed(local))
+        {
+            var hoursEnd = ToUtc(eff.CurrentWindowEnd(local)!.Value);
+            var balanceEnd = nowUtc.AddSeconds(LeftSeconds(nowUtc));
+            if (balanceEnd > nowUtc) end = balanceEnd < hoursEnd ? balanceEnd : hoursEnd;
+        }
         if (st.GrantUntilUtc > nowUtc && (end == null || st.GrantUntilUtc > end)) end = st.GrantUntilUtc;
         return end == null ? (true, null) : (false, end);
     }
@@ -107,10 +115,10 @@ public partial class CoreService
         var now = Local(nowUtc);
         // После ручной блокировки дальше действует обычное расписание: показываем, когда оно снова откроет.
         var from = st.ForceLockUntilUtc > nowUtc ? Local(st.ForceLockUntilUtc).AddSeconds(-1) : now;
-        var next = sched.NextWindowStart(from);
+        var next = eff.NextWindowStart(from);
         if (st.ForceLockUntilUtc > nowUtc)
             return next == null ? "Родитель заблокировал компьютер до конца дня" : $"Родитель заблокировал компьютер до конца дня. Откроется {Schedule.When(next.Value, now)}";
-        return next == null ? "В расписании нет разрешённого времени" : $"Откроется {Schedule.When(next.Value, now)}";
+        return HoursLockedInfo(nowUtc);
     }
 
     DateTime Grant(int minutes)
@@ -134,6 +142,7 @@ public partial class CoreService
         var endUtc = ToUtc(Local(nowUtc).Date.AddDays(1));
         st.GrantUntilUtc = DateTime.MinValue;
         st.ForceLockUntilUtc = endUtc;
+        st.Session = false;
         SaveState();
         Log.Write("force lock until " + endUtc.ToString("o"));
         lastStatusKey = "";
@@ -157,7 +166,9 @@ public partial class CoreService
             if (File.Exists(Paths.StopFile) || !File.Exists(Paths.ConfigFile)) { exiting = true; return; }
             if (File.GetLastWriteTimeUtc(Paths.ConfigFile) != cfgStamp) { LoadConfig(); Log.Write("config reloaded"); lastStatusKey = ""; }
             await CheckTimeZone();
+            AccountTime(DateTime.UtcNow);
             await ProcessInbox();
+            await EveningReport(DateTime.UtcNow);
             WriteStatus();
         }
         finally { gate.Release(); }
@@ -194,6 +205,9 @@ public partial class CoreService
             Version = Updater.CurrentText,
             Events = events,
             Reading = ReadingStatusNow(),
+            LeftMinutes = LeftMinutes(nowUtc),
+            Session = st.Session && !locked,
+            CanStart = locked && StartBlocker(nowUtc) == null,
         };
         var key = JsonSerializer.Serialize(status);
         if (key == lastStatusKey && (nowUtc - lastStatusWrite).TotalSeconds < 5) return;
@@ -247,6 +261,8 @@ public partial class CoreService
             if (req.Kind == "time") await RequestTime(req.User, req.Minutes is 15 or 30 or 60 ? req.Minutes : 30);
             else if (req.Kind == "pin") await TryPin(req.User, req.Pin ?? "");
             else if (req.Kind is "read" or "skip") await HandleReading(req);
+            else if (req.Kind == "start") StartSession(req.User);
+            else if (req.Kind == "stop") StopSession(req.User);
         }
     }
 
@@ -261,7 +277,7 @@ public partial class CoreService
         int id = ++requestCounter;
         pendingRequests[id] = user;
         var (locked, until) = Evaluate(DateTime.UtcNow);
-        string now = locked ? "сейчас компьютер заблокирован" : $"сейчас открыто до {Hm(until!.Value)}";
+        string now = (locked ? "сейчас заблокировано" : $"сейчас открыто до {Hm(until!.Value)}") + $", баланс {LeftMinutes(DateTime.UtcNow)} мин";
         string text = $"🔔 {user} просит ещё {minutes} мин ({now}).";
         var kb = new
         {
@@ -381,11 +397,11 @@ public partial class CoreService
             var p = data.Split(':');
             if (p[0] == "g" && p.Length == 3 && int.TryParse(p[1], out int min) && int.TryParse(p[2], out int rid))
             {
-                var until = Grant(min);
                 pendingRequests.Remove(rid, out var user);
-                Emit(user, $"Родитель разрешил ещё {min} мин. Открыто до {Hm(until)}.");
+                var res = Gift(min, true, user);
+                Emit(user, $"Родитель подарил {min} мин. {res}");
                 await tg.Answer(cqId, "Готово");
-                await tg.Edit(chat, msgId, $"{original}\n✅ Разрешено +{min} мин, открыто до {Hm(until)}");
+                await tg.Edit(chat, msgId, $"{original}\n✅ +{min} мин. {res}");
             }
             else if (p[0] == "d" && p.Length == 2 && int.TryParse(p[1], out int rid2))
             {
@@ -433,25 +449,36 @@ public partial class CoreService
             int min = 60;
             if (cmd == "/open" && arg.Length > 0 && (!int.TryParse(arg, out min) || min <= 0 || min > 24 * 60))
             { await tg.Send(chat, "Укажите минуты, например: /open 30"); return; }
-            var until = Grant(min);
-            Emit(null, $"Родитель открыл компьютер до {Hm(until)}.");
-            await tg.Send(chat, $"🔓 Компьютер {ChildName} открыт до {Hm(until)}.", Tg.ParentKeyboard);
+            var res = Gift(min, true, null);
+            Emit(null, $"Родитель открыл компьютер: +{min} мин. {res}");
+            await tg.Send(chat, $"🔓 {ChildName}: +{min} мин. {res}", Tg.ParentKeyboard);
         }
+        else if (cmd == "/give")
+        {
+            if (!int.TryParse(arg.Replace("мин", "").Trim(), out int min) || min <= 0 || min > 24 * 60)
+            { await tg.Send(chat, "Укажите минуты, например: /give 30 — добавит 30 минут к сегодняшнему балансу."); return; }
+            var res = Gift(min, false, null);
+            Emit(null, $"Родитель подарил {min} мин. {res}");
+            await tg.Send(chat, $"🎁 {ChildName}: +{min} мин. {res}", Tg.ParentKeyboard);
+        }
+        else if (cmd == "/limit") await LimitCommand(chat, arg);
+        else if (cmd is "/closed" or "/training") await ClosedCommand(chat, arg);
+        else if (cmd == "/readcap") await ReadCapCommand(chat, arg);
         else if (lower.StartsWith("🔒") || cmd == "/lock")
         {
             ForceLock();
             Emit(null, "Родитель заблокировал компьютер до конца дня.");
-            var next = sched.NextWindowStart(Local(st.ForceLockUntilUtc).AddSeconds(-1));
+            var next = eff.NextWindowStart(Local(st.ForceLockUntilUtc).AddSeconds(-1));
             var when = next == null ? "" : $"\nДальше всё по расписанию: откроется {Schedule.When(next.Value, Local(DateTime.UtcNow))}.";
-            await tg.Send(chat, $"🔒 Компьютер {ChildName} заблокирован до конца дня.{when}\nРасписание не меняется. Чтобы открыть раньше, нажмите «🔓 Открыть на 1 час».", Tg.ParentKeyboard);
+            await tg.Send(chat, $"🔒 Компьютер {ChildName} заблокирован до конца дня. Баланс и чтение сегодня не работают.{when}\nЧтобы открыть раньше, нажмите «🔓 Открыть на 1 час».", Tg.ParentKeyboard);
         }
-        else if (lower.StartsWith("📅") || cmd == "/schedule")
+        else if (lower.StartsWith("📅") || cmd is "/schedule" or "/hours")
         {
             awaitingTimes.Remove(chat);
             // Кнопка «📅 Расписание» присылает текст со словом «Расписание» — это не новое расписание.
-            if (cmd != "/schedule" || arg.Length == 0)
+            if (!cmd.StartsWith("/") || arg.Length == 0)
             {
-                await tg.Send(chat, ScheduleText("Расписание (когда компьютер открыт):") + "\n\nКакие дни изменить?", DaysKeyboard());
+                await tg.Send(chat, RulesText() + "\n\nКакие дни изменить в разрешённых часах? (лимит: /limit, тренировки: /closed)", DaysKeyboard());
                 return;
             }
             await ReplaceSchedule(chat, arg);
@@ -476,7 +503,9 @@ public partial class CoreService
         {
             try { File.WriteAllText(Updater.RequestFile, DateTime.UtcNow.ToString("o")); }
             catch (Exception e) { await tg.Send(chat, "Не удалось запросить обновление: " + e.Message); return; }
-            await tg.Send(chat, $"🔄 Сейчас версия {Updater.CurrentText}. Проверяю обновления, ответ придёт в течение 10 минут.", Tg.ParentKeyboard);
+            // Запускаем проверку сразу, не дожидаясь 10-минутного расписания.
+            _ = Task.Run(() => { try { Sys.Run("schtasks.exe", "/Run /TN SafeKidsUpdate"); } catch (Exception e) { Log.Write("run update task: " + e.Message); } });
+            await tg.Send(chat, $"🔄 Сейчас версия {Updater.CurrentText}. Проверяю обновления, ответ придёт через минуту-другую.", Tg.ParentKeyboard);
         }
         else if (awaitingTimes.TryGetValue(chat, out int mask) && !text.StartsWith("/"))
         {
@@ -500,14 +529,19 @@ public partial class CoreService
         {
             await tg.Send(chat,
                 "SafeKids — управление компьютером " + ChildName + ".\n\n" +
-                "📊 /status — что сейчас\n" +
-                "🔓 /open 30 — открыть на 30 минут\n" +
-                "🔒 /lock — заблокировать до конца дня\n" +
-                "📅 /schedule — посмотреть или изменить расписание\n" +
+                "📊 /status — что сейчас и сколько осталось\n" +
+                "🎁 /give 30 — добавить 30 минут к сегодняшнему балансу\n" +
+                "🔓 /open 30 — открыть прямо сейчас (+30 мин)\n" +
+                "🔒 /lock — наказание: заблокировать до конца дня\n" +
+                "📅 /hours — разрешённые часы (когда вообще можно)\n" +
+                "⏳ /limit 3ч — сколько можно в день (/limit будни 3ч; выходные 4ч)\n" +
+                "🏃 /closed вт,чт 17:00-18:30 — тренировки, компьютер закрыт\n" +
+                "📖 /readcap 60 — максимум минут за чтение в день\n" +
                 "🔑 /pin 1234 — сменить PIN родителя\n" +
                 "📖 /read — чтение вслух: сколько прочитано, настройки\n" +
                 "📚 /books — книги (новую книгу просто пришлите файлом .txt, .fb2 или .epub)\n" +
                 "🔄 /update — проверить обновление программы\n\n" +
+                "Время тратится, только пока ребёнок нажал «Начать». Вечером придёт один отчёт за день.\n" +
                 "Когда ребёнок попросит время, здесь появятся кнопки.", Tg.ParentKeyboard);
         }
     }
@@ -516,7 +550,7 @@ public partial class CoreService
 
     readonly Dictionary<long, int> awaitingTimes = new();
 
-    string ScheduleText(string title) => title + "\n" + sched.Describe();
+    string ScheduleText(string title) => title.Replace("Расписание", "Разрешённые часы") + "\n" + sched.Describe() + $"\n\n⏳ Лимит: {LimitsText()}\n🏃 Тренировки: {ClosedText()}";
 
     static object DaysKeyboard()
     {
@@ -592,6 +626,8 @@ public partial class CoreService
             return false;
         }
         sched = ns;
+        eff = sched.Minus(closed);
+        lastStatusKey = "";
         Log.Write("schedule set via telegram: " + cfg.Schedule);
         return true;
     }
@@ -608,9 +644,13 @@ public partial class CoreService
     {
         var nowUtc = DateTime.UtcNow;
         var (locked, until) = Evaluate(nowUtc);
-        var today = sched.DayText(Schedule.DayIndex(Local(nowUtc).DayOfWeek));
-        if (locked) return $"🔒 {ChildName}: компьютер заблокирован.\n{LockedInfo()}.\nСегодня по расписанию: {today}\nВерсия {Updater.CurrentText}";
-        var left = (int)Math.Ceiling((until!.Value - nowUtc).TotalMinutes);
-        return $"🔓 {ChildName}: открыто до {Hm(until.Value)} (осталось {left} мин).\nСегодня по расписанию: {today}\nВерсия {Updater.CurrentText}";
+        RollDay(nowUtc);
+        int d = TodayIndex(nowUtc);
+        var today = eff.DayText(d);
+        var balance = $"Сегодня: использовано {SpentMinutes} из {TotalToday(nowUtc)} мин (лимит {LimitToday(nowUtc)}, чтение +{st.ReadMinutesToday}" +
+                      (st.GiftMinutes > 0 ? $", подарено +{st.GiftMinutes}" : "") + $"). Осталось {LeftMinutes(nowUtc)} мин.";
+        var hours = $"Разрешено сегодня: {today}" + (closed.Days[d].Count > 0 ? $" (тренировка {closed.DayText(d)})" : "");
+        if (locked) return $"🔒 {ChildName}: {LockedInfo()}.\n{balance}\n{hours}\nВерсия {Updater.CurrentText}";
+        return $"🔓 {ChildName}: открыто до {Hm(until!.Value)}.\n{balance}\n{hours}\nВерсия {Updater.CurrentText}";
     }
 }
