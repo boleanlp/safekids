@@ -1,0 +1,33 @@
+# Собирает SafeKids.exe и публикует релиз, когда в репозиторий отправлен тег вида v0.2.0.
+# Программы на компьютерах детей подхватывают последний релиз сами.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Проверить, что тег совпадает с версией в SafeKids.csproj
+        shell: pwsh
+        run: |
+          $v = ([xml](Get-Content SafeKids.csproj)).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
+          if ("v$v" -ne "${{ github.ref_name }}") { throw "Тег ${{ github.ref_name }} не совпадает с версией $v в SafeKids.csproj" }
+      - name: Собрать
+        run: dotnet publish SafeKids.csproj -c Release -o out
+      - name: Опубликовать релиз
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${{ github.ref_name }}" out/SafeKids.exe "Инструкция.md" `
+            --title "SafeKids ${{ github.ref_name }}" --generate-notes
