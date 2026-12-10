@@ -247,7 +247,6 @@ public partial class CoreService
             if (req.Kind == "time") await RequestTime(req.User, req.Minutes is 15 or 30 or 60 ? req.Minutes : 30);
             else if (req.Kind == "pin") await TryPin(req.User, req.Pin ?? "");
             else if (req.Kind is "read" or "skip") await HandleReading(req);
-            else if (req.Kind == "spend") await Spend(req.User, req.Minutes is 15 or 30 ? req.Minutes : 0);
         }
     }
 

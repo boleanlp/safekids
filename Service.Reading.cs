@@ -83,11 +83,11 @@ public partial class CoreService
         var day = Local(DateTime.UtcNow).ToString("yyyy-MM-dd");
         if (st.ReadDay == day) return;
         st.ReadDay = day;
-        st.ReadBank = st.ReadMinutesToday = st.ReadWordsToday = st.ReadPagesToday = st.ReadSavedMinutes = 0;
+        st.ReadBank = st.ReadMinutesToday = st.ReadWordsToday = st.ReadPagesToday = 0;
         SaveState();
     }
 
-    /// Сегодняшний срок для чтения и копилки (по умолчанию 22:00), в UTC.
+    /// Сегодняшний срок для чтения (по умолчанию 22:00), в UTC.
     DateTime DeadlineUtc()
     {
         int m = ParseHm(cfg.ReadUntil) ?? 22 * 60;
@@ -118,21 +118,10 @@ public partial class CoreService
         return null;
     }
 
-    /// Почему сейчас нельзя тратить копилку; null — можно.
-    string SpendBlocker()
-    {
-        if (st.ReadSavedMinutes <= 0) return "В копилке пока пусто.";
-        if (!cfg.ReadSpendDuringLock && st.ForceLockUntilUtc > DateTime.UtcNow)
-            return "Родитель заблокировал компьютер до конца дня, копилку сегодня не потратить.";
-        if (!BeforeDeadline()) return $"Копилку можно тратить до {UntilText}.";
-        return null;
-    }
-
     ReadingStatus ReadingStatusNow()
     {
         RollReadingDay();
         var blocker = ReadingBlocker();
-        var spend = SpendBlocker();
         return new ReadingStatus
         {
             Enabled = cfg.ReadingEnabled,
@@ -145,9 +134,6 @@ public partial class CoreService
             MinutesPerUnit = cfg.ReadMinutesPerUnit,
             Bank = st.ReadBank,
             MatchPercent = cfg.ReadMatchPercent,
-            SavedMinutes = st.ReadSavedMinutes,
-            CanSpend = spend == null,
-            SpendNote = spend ?? "",
             Books = books.Select(b => new BookInfo
             {
                 Id = b.Id, Title = b.Title, Pages = b.Pages, Words = b.Words,
@@ -221,7 +207,6 @@ public partial class CoreService
             earned += Math.Min(cfg.ReadMinutesPerUnit, cfg.ReadDailyCapMinutes - st.ReadMinutesToday - earned);
         }
         st.ReadMinutesToday += earned;
-        st.ReadSavedMinutes += earned;
         if (st.ReadMinutesToday >= cfg.ReadDailyCapMinutes) st.ReadBank = 0;
         SaveState();
         Log.Write($"reading: {req.User} page {req.Page + 1} of {info.Title}: {pct}%, {wpm:0} wpm, +{earned} min");
@@ -231,30 +216,19 @@ public partial class CoreService
             Answer(req.User, req, true, $"✅ Страница засчитана! До +{cfg.ReadMinutesPerUnit} мин осталось {unit - st.ReadBank} слов.");
             return;
         }
-        Answer(req.User, req, true, $"✅ Страница засчитана! +{earned} мин в копилку, там уже {st.ReadSavedMinutes} мин.");
-        await NotifyParents($"📖 {req.User} читает «{info.Title}» (стр. {req.Page + 1} из {book.Pages.Count}): +{earned} мин в копилку.\n" +
-                            $"Сегодня: {st.ReadMinutesToday} из {cfg.ReadDailyCapMinutes} мин, {st.ReadPagesToday} стр., {st.ReadWordsToday} слов. В копилке {st.ReadSavedMinutes} мин.");
+        var where = CreditReading(earned);
+        Answer(req.User, req, true, $"✅ Страница засчитана! +{earned} мин. {where}");
+        await NotifyParents($"📖 {req.User} читает «{info.Title}» (стр. {req.Page + 1} из {book.Pages.Count}): +{earned} мин.\n" +
+                            $"Сегодня за чтение: {st.ReadMinutesToday} из {cfg.ReadDailyCapMinutes} мин, {st.ReadPagesToday} стр., {st.ReadWordsToday} слов.");
     }
 
-    // ---------- копилка ----------
-
-    async Task Spend(string user, int requested)
+    /// ЕДИНСТВЕННОЕ место, где заработанные чтением минуты попадают в общее время ребёнка.
+    /// Сейчас (временно) сразу открывает компьютер. Модель «правила времени» должна заменить тело
+    /// на пополнение общего дневного баланса (AddBalance) и вернуть текст для ребёнка.
+    string CreditReading(int minutes)
     {
-        RollReadingDay();
-        var blocker = SpendBlocker();
-        if (blocker != null) { Emit(user, blocker); return; }
-        int want = requested <= 0 ? st.ReadSavedMinutes : Math.Min(requested, st.ReadSavedMinutes);
-        // Не дальше срока (22:00): считаем от того места, куда Grant добавит минуты.
-        var (locked, until) = Evaluate(DateTime.UtcNow);
-        var baseUtc = !locked && until != null ? until.Value : DateTime.UtcNow;
-        int room = (int)Math.Floor((DeadlineUtc() - baseUtc).TotalMinutes);
-        int minutes = Math.Min(want, room);
-        if (minutes <= 0) { Emit(user, $"Компьютер и так открыт до {UntilText} или дольше. Копилку сейчас не потратить."); return; }
-        st.ReadSavedMinutes -= minutes;
-        var end = Grant(minutes); // сохраняет состояние
-        Log.Write($"reading: {user} spent {minutes} min from savings, {st.ReadSavedMinutes} left");
-        Emit(user, $"🐷 Из копилки +{minutes} мин. Компьютер открыт до {Hm(end)}. В копилке осталось {st.ReadSavedMinutes} мин.");
-        await NotifyParents($"🐷 {user} потратил(а) {minutes} мин из копилки за чтение. Открыто до {Hm(end)}, в копилке осталось {st.ReadSavedMinutes} мин.");
+        var until = Grant(minutes);
+        return $"Компьютер открыт до {Hm(until)}.";
     }
 
     // ---------- бот ----------
@@ -288,10 +262,10 @@ public partial class CoreService
             : "включено";
         await tg.Send(chat,
             $"📖 Чтение вслух: {state}.\n\n" +
-            $"Сегодня: заработано {st.ReadMinutesToday} из {cfg.ReadDailyCapMinutes} мин, {st.ReadPagesToday} стр., {st.ReadWordsToday} слов. В копилке {st.ReadSavedMinutes} мин.\n" +
-            $"Награда: {cfg.ReadMinutesPerUnit} мин в копилку за каждые {cfg.ReadWordsPerUnit} слов. Читать и тратить копилку можно до {UntilText}, в полночь копилка обнуляется.\n" +
+            $"Сегодня: заработано {st.ReadMinutesToday} из {cfg.ReadDailyCapMinutes} мин, {st.ReadPagesToday} стр., {st.ReadWordsToday} слов.\n" +
+            $"Награда: {cfg.ReadMinutesPerUnit} мин за каждые {cfg.ReadWordsPerUnit} слов. Читать за время можно до {UntilText}.\n" +
             $"Книг: {books.Count} (/books).\n\n" +
-            "Изменить:\n/read 200 5 60 — слов, минут, лимит в день\n/read до 22:00 — до скольких можно читать и тратить\n/read off или /read on",
+            "Изменить:\n/read 200 5 60 — слов, минут, лимит в день\n/read до 22:00 — до скольких можно читать\n/read off или /read on",
             Tg.ParentKeyboard);
     }
 

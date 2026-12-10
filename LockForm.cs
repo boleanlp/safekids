@@ -13,8 +13,7 @@ public class LockForm : Form
     readonly LinkLabel parentLink = new();
     readonly List<Button> requestButtons = new();
     readonly Button readButton = new();
-    readonly Label readNote = new(), piggyLabel = new();
-    readonly List<Button> piggyButtons = new();
+    readonly Label readNote = new();
 
     static readonly Color Bg = Color.FromArgb(24, 28, 40);
     static readonly Color Fg = Color.FromArgb(235, 238, 245);
@@ -40,7 +39,7 @@ public class LockForm : Form
 
     void BuildUi()
     {
-        box.Size = new Size(760, 800);
+        box.Size = new Size(760, 740);
         box.BackColor = Bg;
         Controls.Add(box);
         int y = 0;
@@ -86,28 +85,6 @@ public class LockForm : Form
         y += 58;
         L(readNote, "", 11, Muted, 28);
         y += 4;
-        piggyLabel.Font = new Font("Segoe UI", 13); piggyLabel.ForeColor = Fg;
-        piggyLabel.AutoSize = false; piggyLabel.TextAlign = ContentAlignment.MiddleLeft;
-        int px = (box.Width - 640) / 2;
-        piggyLabel.SetBounds(px, y, 250, 44);
-        box.Controls.Add(piggyLabel);
-        int bx = px + 250;
-        foreach (var (label, min) in new[] { ("+15 мин", 15), ("+30 мин", 30), ("Всё", 0) })
-        {
-            var b = new Button
-            {
-                Text = label, Font = new Font("Segoe UI", 12), FlatStyle = FlatStyle.Flat,
-                BackColor = Color.FromArgb(200, 120, 160), ForeColor = Color.White, Cursor = Cursors.Hand
-            };
-            b.FlatAppearance.BorderSize = 0;
-            b.SetBounds(bx, y, 120, 44);
-            int m = min;
-            b.Click += (_, _) => agent.SpendSavings(m);
-            box.Controls.Add(b);
-            piggyButtons.Add(b);
-            bx += 130;
-        }
-        y += 52;
         L(status, "", 13, Color.FromArgb(255, 210, 120), 60);
         y += 20;
 
@@ -164,15 +141,11 @@ public class LockForm : Form
         foreach (var b in requestButtons) b.Enabled = agent.HasBot;
         var r = agent.Reading;
         readButton.Visible = readNote.Visible = r != null && r.Enabled;
-        piggyLabel.Visible = r != null && r.Enabled && r.SavedMinutes > 0;
-        foreach (var b in piggyButtons) { b.Visible = piggyLabel.Visible; b.Enabled = r != null && r.CanSpend; }
-        if (r != null) piggyLabel.Text = $"🐷 В копилке {r.SavedMinutes} мин";
         if (r != null)
         {
             readButton.Enabled = r.Allowed;
             readNote.Text = !r.Allowed ? r.Note
-                : r.SavedMinutes > 0 && !r.CanSpend ? r.SpendNote
-                : $"Каждые {r.WordsPerUnit} прочитанных слов — {r.MinutesPerUnit} минут в копилку. Сегодня заработано {r.TodayMinutes} из {r.CapMinutes}.";
+                : $"Каждые {r.WordsPerUnit} прочитанных слов — {r.MinutesPerUnit} минут. Сегодня заработано {r.TodayMinutes} из {r.CapMinutes}.";
         }
         if (!agent.HasBot && string.IsNullOrEmpty(agent.StatusMessage))
             status.Text = "Telegram-бот не настроен — открыть может только родитель по PIN.";

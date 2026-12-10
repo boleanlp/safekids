@@ -125,7 +125,7 @@ public class ReadingForm : Form
         var r = R;
         if (r == null) return;
         int left = Math.Max(0, r.WordsPerUnit - r.Bank);
-        today.Text = $"🐷 В копилке {r.SavedMinutes} мин. Сегодня заработано {r.TodayMinutes} из {r.CapMinutes}. "
+        today.Text = $"Сегодня заработано {r.TodayMinutes} из {r.CapMinutes} мин. "
                      + (r.TodayMinutes < r.CapMinutes ? $"До следующих +{r.MinutesPerUnit} мин осталось прочитать {left} слов." : "Лимит на сегодня набран.");
         if (!r.Allowed && book != null && !sending) status.Text = r.Note;
     }
