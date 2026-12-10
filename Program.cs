@@ -39,13 +39,16 @@ static class Program
             return;
         }
 
+        // Даже администратор (или ребёнок, узнавший пароль Windows) должен знать PIN родителя.
         if (args.Contains("--uninstall"))
         {
+            if (!PinPrompt.Ask("удалить SafeKids")) return;
             Installer.Uninstall();
             MessageBox.Show("SafeKids удалён.", "SafeKids");
             return;
         }
 
+        if (!PinPrompt.Ask("открыть настройки")) return;
         Application.Run(new SetupForm());
     }
 
