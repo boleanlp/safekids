@@ -105,9 +105,11 @@ public partial class CoreService
     {
         var nowUtc = DateTime.UtcNow;
         var now = Local(nowUtc);
+        // После ручной блокировки дальше действует обычное расписание: показываем, когда оно снова откроет.
+        var from = st.ForceLockUntilUtc > nowUtc ? Local(st.ForceLockUntilUtc).AddSeconds(-1) : now;
+        var next = sched.NextWindowStart(from);
         if (st.ForceLockUntilUtc > nowUtc)
-            return $"Родитель заблокировал компьютер до {Schedule.When(Local(st.ForceLockUntilUtc), now)}";
-        var next = sched.NextWindowStart(now);
+            return next == null ? "Родитель заблокировал компьютер до конца дня" : $"Родитель заблокировал компьютер до конца дня. Откроется {Schedule.When(next.Value, now)}";
         return next == null ? "В расписании нет разрешённого времени" : $"Откроется {Schedule.When(next.Value, now)}";
     }
 
@@ -124,16 +126,18 @@ public partial class CoreService
         return Evaluate(DateTime.UtcNow).untilUtc ?? st.GrantUntilUtc;
     }
 
-    bool ForceLock()
+    /// Ручная блокировка из бота: до конца сегодняшнего дня (полночь по поясу из настроек),
+    /// даже если по расписанию сегодня ещё есть время. Со следующего дня — снова по расписанию.
+    DateTime ForceLock()
     {
-        var (locked, until) = Evaluate(DateTime.UtcNow);
-        if (locked) return false;
+        var nowUtc = DateTime.UtcNow;
+        var endUtc = ToUtc(Local(nowUtc).Date.AddDays(1));
         st.GrantUntilUtc = DateTime.MinValue;
-        st.ForceLockUntilUtc = until!.Value;
+        st.ForceLockUntilUtc = endUtc;
         SaveState();
-        Log.Write("force lock until " + Hm(until.Value));
+        Log.Write("force lock until " + endUtc.ToString("o"));
         lastStatusKey = "";
-        return true;
+        return endUtc;
     }
 
     void Emit(string user, string text)
@@ -435,8 +439,11 @@ public partial class CoreService
         }
         else if (lower.StartsWith("🔒") || cmd == "/lock")
         {
-            if (!ForceLock()) await tg.Send(chat, "Компьютер уже заблокирован.", Tg.ParentKeyboard);
-            else await tg.Send(chat, $"🔒 Компьютер {ChildName} заблокирован. {LockedInfo()}.", Tg.ParentKeyboard);
+            ForceLock();
+            Emit(null, "Родитель заблокировал компьютер до конца дня.");
+            var next = sched.NextWindowStart(Local(st.ForceLockUntilUtc).AddSeconds(-1));
+            var when = next == null ? "" : $"\nДальше всё по расписанию: откроется {Schedule.When(next.Value, Local(DateTime.UtcNow))}.";
+            await tg.Send(chat, $"🔒 Компьютер {ChildName} заблокирован до конца дня.{when}\nРасписание не меняется. Чтобы открыть раньше, нажмите «🔓 Открыть на 1 час».", Tg.ParentKeyboard);
         }
         else if (lower.StartsWith("📅") || cmd == "/schedule")
         {
@@ -495,7 +502,7 @@ public partial class CoreService
                 "SafeKids — управление компьютером " + ChildName + ".\n\n" +
                 "📊 /status — что сейчас\n" +
                 "🔓 /open 30 — открыть на 30 минут\n" +
-                "🔒 /lock — заблокировать до конца текущего времени\n" +
+                "🔒 /lock — заблокировать до конца дня\n" +
                 "📅 /schedule — посмотреть или изменить расписание\n" +
                 "🔑 /pin 1234 — сменить PIN родителя\n" +
                 "📖 /read — чтение вслух: сколько прочитано, настройки\n" +
