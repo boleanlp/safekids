@@ -14,6 +14,17 @@ public class AppConfig
     public int PinUnlockMinutes { get; set; } = 60;
     /// Часовой пояс, выбранный при установке. Ребёнок может сменить пояс в Windows, но на расписание это не влияет.
     public string TimeZoneId { get; set; } = "";
+
+    // Чтение вслух
+    public bool ReadingEnabled { get; set; } = true;
+    /// Сколько засчитанных слов дают награду (условная страница).
+    public int ReadWordsPerUnit { get; set; } = 200;
+    public int ReadMinutesPerUnit { get; set; } = 5;
+    public int ReadDailyCapMinutes { get; set; } = 60;
+    /// Какая доля слов страницы должна совпасть, %.
+    public int ReadMatchPercent { get; set; } = 60;
+    /// Когда можно читать за время (чтобы не открывать компьютер ночью).
+    public string ReadHours { get; set; } = "07:00-21:00";
 }
 
 /// То, что служба сообщает программе ребёнка (папка public, доступна только для чтения).
@@ -28,6 +39,7 @@ public class AgentStatus
     public bool HasBot { get; set; }
     public string Version { get; set; } = "";
     public List<AgentEvent> Events { get; set; } = new();
+    public ReadingStatus Reading { get; set; }
 }
 
 public class AgentEvent
@@ -35,6 +47,10 @@ public class AgentEvent
     public long Id { get; set; }
     public string User { get; set; }
     public string Text { get; set; } = "";
+    /// Ответ на страницу чтения: книга, страница и засчитана ли.
+    public string Book { get; set; }
+    public int Page { get; set; }
+    public bool? Ok { get; set; }
 }
 
 /// Запрос от программы ребёнка к службе (папка inbox, ребёнок может только создавать файлы).
@@ -44,6 +60,10 @@ public class InboxRequest
     public string User { get; set; } = "";
     public int Minutes { get; set; }
     public string Pin { get; set; } = "";
+    // чтение
+    public string Book { get; set; }
+    public int Page { get; set; }
+    public List<RecWord> Words { get; set; }
 }
 
 public class AppState
@@ -51,6 +71,14 @@ public class AppState
     public DateTime GrantUntilUtc { get; set; }
     public DateTime ForceLockUntilUtc { get; set; }
     public long TelegramOffset { get; set; }
+    // чтение: счётчики за день (по часовому поясу из настроек)
+    public string ReadDay { get; set; } = "";
+    public int ReadBank { get; set; }
+    public int ReadMinutesToday { get; set; }
+    public int ReadWordsToday { get; set; }
+    public int ReadPagesToday { get; set; }
+    /// Книга → следующая непрочитанная страница.
+    public Dictionary<string, int> BookProgress { get; set; } = new();
 }
 
 public static class Paths

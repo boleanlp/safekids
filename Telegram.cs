@@ -53,10 +53,19 @@ public class Tg
             new { command = "lock", description = "Заблокировать сейчас" },
             new { command = "schedule", description = "Посмотреть или изменить расписание" },
             new { command = "pin", description = "Сменить PIN: /pin 1234" },
+            new { command = "read", description = "Чтение вслух: итоги и настройки" },
+            new { command = "books", description = "Книги для чтения" },
             new { command = "update", description = "Проверить и установить обновление" },
             new { command = "help", description = "Помощь" },
         }
     });
+
+    public async Task<byte[]> Download(string fileId)
+    {
+        var f = await Call("getFile", new { file_id = fileId });
+        var path = f.Str("file_path") ?? throw new Exception("Telegram не отдал файл");
+        return await Http.GetByteArrayAsync($"https://api.telegram.org/file/bot{token}/{path}");
+    }
 
     public static object Btn(string text, string data) => new { text, callback_data = data };
 
@@ -66,6 +75,7 @@ public class Tg
         {
             new[] { new { text = "📊 Статус" }, new { text = "📅 Расписание" } },
             new[] { new { text = "🔓 Открыть на 1 час" }, new { text = "🔒 Заблокировать" } },
+            new[] { new { text = "📖 Чтение" } },
         },
         resize_keyboard = true
     };

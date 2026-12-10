@@ -5,7 +5,7 @@ namespace SafeKids;
 /// Служба SafeKids. Работает от имени SYSTEM: хранит настройки, решает, когда блокировать,
 /// общается с Telegram и запускает программу блокировки в сеансе ребёнка.
 /// Ребёнок не может ни остановить её, ни прочитать или изменить её файлы.
-public class CoreService
+public partial class CoreService
 {
     AppConfig cfg;
     DateTime cfgStamp;
@@ -40,6 +40,7 @@ public class CoreService
         LoadConfig();
         st = Store.Load<AppState>(Paths.StateFile);
         Log.Write($"core started {Updater.CurrentText}, tz {tz.Id}");
+        StartReading();
         _ = Task.Run(BotLoop);
         while (!exiting)
         {
@@ -188,6 +189,7 @@ public class CoreService
             HasBot = HasBot,
             Version = Updater.CurrentText,
             Events = events,
+            Reading = ReadingStatusNow(),
         };
         var key = JsonSerializer.Serialize(status);
         if (key == lastStatusKey && (nowUtc - lastStatusWrite).TotalSeconds < 5) return;
@@ -230,7 +232,7 @@ public class CoreService
             InboxRequest req = null;
             try
             {
-                if (handled < 20 && f.Length < 4096 && f.Extension == ".json")
+                if (handled < 20 && f.Length < 64 * 1024 && f.Extension == ".json")
                     req = JsonSerializer.Deserialize<InboxRequest>(File.ReadAllText(f.FullName));
             }
             catch (Exception e) { Log.Write("inbox read: " + e.Message); }
@@ -240,6 +242,7 @@ public class CoreService
             if (!cfg.ChildUsers.Contains(req.User ?? "", StringComparer.OrdinalIgnoreCase)) continue;
             if (req.Kind == "time") await RequestTime(req.User, req.Minutes is 15 or 30 or 60 ? req.Minutes : 30);
             else if (req.Kind == "pin") await TryPin(req.User, req.Pin ?? "");
+            else if (req.Kind is "read" or "skip") await HandleReading(req);
         }
     }
 
@@ -386,6 +389,11 @@ public class CoreService
                 await tg.Answer(cqId, "Отказано");
                 await tg.Edit(chat, msgId, $"{original}\n❌ Отказано");
             }
+            else if (p[0] == "bk")
+            {
+                await tg.Answer(cqId, "");
+                await BookCallback(chat, msgId, p);
+            }
             else if (p[0] is "sd" or "st" or "sc" or "su" or "sb")
             {
                 await tg.Answer(cqId, "");
@@ -403,6 +411,7 @@ public class CoreService
             await tg.Send(from, "Этот бот уже подключён к другому родителю.");
             return;
         }
+        if (msg.TryGetProperty("document", out var document)) { await ImportBook(from, document); return; }
         await Command(from, text, msg.Long("message_id"));
     }
 
@@ -452,6 +461,10 @@ public class CoreService
             Log.Write("pin changed via telegram");
             await tg.Send(chat, "✅ PIN изменён. Сообщение с PIN я удалил.", Tg.ParentKeyboard);
         }
+        else if (lower.StartsWith("📖") || cmd == "/read")
+            await ReadCommand(chat, cmd == "/read" ? arg : "");
+        else if (cmd == "/books")
+            await BooksCommand(chat);
         else if (cmd == "/update")
         {
             try { File.WriteAllText(Updater.RequestFile, DateTime.UtcNow.ToString("o")); }
@@ -485,6 +498,8 @@ public class CoreService
                 "🔒 /lock — заблокировать до конца текущего времени\n" +
                 "📅 /schedule — посмотреть или изменить расписание\n" +
                 "🔑 /pin 1234 — сменить PIN родителя\n" +
+                "📖 /read — чтение вслух: сколько прочитано, настройки\n" +
+                "📚 /books — книги (новую книгу просто пришлите файлом .txt, .fb2 или .epub)\n" +
                 "🔄 /update — проверить обновление программы\n\n" +
                 "Когда ребёнок попросит время, здесь появятся кнопки.", Tg.ParentKeyboard);
         }
