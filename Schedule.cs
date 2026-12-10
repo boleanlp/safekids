@@ -30,15 +30,21 @@ public class Schedule
             if (days == null) return null;
             var timesText = m.Groups[2].Value.Trim();
             if (timesText is "закрыто" or "нет" or "выходной") { foreach (var d in days) s.Days[d].Clear(); continue; }
-            foreach (var t in timesText.Split(',', StringSplitOptions.RemoveEmptyEntries))
+            // Отрезки можно разделять запятой, пробелом или «и»: "11:00-15:00, 17:30-21:00" / "11:00-15:00 17:30-21:00"
+            var rx = new Regex(@"(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})");
+            var leftover = rx.Replace(timesText, " ").Replace(",", " ").Replace(" и ", " ").Trim();
+            var found = rx.Matches(timesText);
+            if (found.Count == 0 || leftover.Length > 0)
+            { error = $"Не понял время «{timesText}». Пример: 15:00-19:00 или 11:00-15:00, 17:30-21:00"; return null; }
+            foreach (Match tm in found)
             {
-                var tm = Regex.Match(t.Trim(), @"^(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})$");
-                if (!tm.Success) { error = $"Не понял время «{t.Trim()}». Пример: 15:00-19:00"; return null; }
-                int a = int.Parse(tm.Groups[1].Value) * 60 + int.Parse(tm.Groups[2].Value);
-                int b = int.Parse(tm.Groups[3].Value) * 60 + int.Parse(tm.Groups[4].Value);
-                if (a < 0 || a > 1440 || b < 0 || b > 1440 || int.Parse(tm.Groups[2].Value) > 59 || int.Parse(tm.Groups[4].Value) > 59)
-                { error = $"Неверное время «{t.Trim()}»."; return null; }
-                if (b <= a) { error = $"«{t.Trim()}»: конец должен быть позже начала (через полночь пока нельзя, используйте 24:00)."; return null; }
+                var t = tm.Value;
+                int h1 = int.Parse(tm.Groups[1].Value), m1 = int.Parse(tm.Groups[2].Value);
+                int h2 = int.Parse(tm.Groups[3].Value), m2 = int.Parse(tm.Groups[4].Value);
+                int a = h1 * 60 + m1, b = h2 * 60 + m2;
+                if (m1 > 59 || m2 > 59 || a > 1440 || b > 1440)
+                { error = $"Неверное время «{t}»."; return null; }
+                if (b <= a) { error = $"«{t}»: конец должен быть позже начала (через полночь пока нельзя, используйте 24:00)."; return null; }
                 foreach (var d in days) s.Days[d].Add((a, b));
             }
         }
