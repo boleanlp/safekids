@@ -94,6 +94,7 @@ public class SetupForm : Form
         UpdatePreview();
         UpdateWarn();
         UpdateParents();
+        FormClosed += (_, _) => { try { File.Delete(Paths.PairingFile); } catch { } };
     }
 
     List<string> CheckedUsers() =>
@@ -131,6 +132,8 @@ public class SetupForm : Form
         botStatus.Text = "Проверяю…";
         try
         {
+            // Пока идёт подключение, служба не читает сообщения бота, иначе она «съест» код.
+            try { File.WriteAllText(Paths.PairingFile, DateTime.UtcNow.ToString("o")); } catch { }
             var tg = new Tg(token.Text);
             var me = await tg.GetMe();
             var updates = await tg.GetUpdates(-1, 0); // узнаём последний номер, старые сообщения пропускаем
@@ -217,6 +220,8 @@ public class SetupForm : Form
 
         cfg.Schedule = schedule.Text.Trim();
         cfg.ChildUsers = checkedUsers;
+        TimeZoneInfo.ClearCachedData();
+        cfg.TimeZoneId = TimeZoneInfo.Local.Id;
 
         try
         {

@@ -140,7 +140,7 @@ public static class Updater
             NotifyParents("❗ После обновления что-то пошло не так: " + e.Message);
         }
         try { File.Delete(Paths.StopFile); } catch { }
-        Sys.Run("schtasks", $"/Run /TN {Installer.TaskName}");
+        Installer.StartAll();
     }
 
     static void NotifyParents(string text)

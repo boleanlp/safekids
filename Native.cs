@@ -102,3 +102,101 @@ public static class Sys
         return (p.ExitCode, output);
     }
 }
+
+/// Сеансы Windows: какие пользователи сейчас вошли, и запуск программы блокировки в их сеансе (из службы SYSTEM).
+public static class Sessions
+{
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct WTS_SESSION_INFO { public int SessionId; public string WinStationName; public int State; }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct STARTUPINFO
+    {
+        public int cb; public string lpReserved; public string lpDesktop; public string lpTitle;
+        public int dwX, dwY, dwXSize, dwYSize, dwXCountChars, dwYCountChars, dwFillAttribute, dwFlags;
+        public short wShowWindow, cbReserved2; public IntPtr lpReserved2, hStdInput, hStdOutput, hStdError;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct PROCESS_INFORMATION { public IntPtr hProcess, hThread; public int dwProcessId, dwThreadId; }
+
+    [DllImport("wtsapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern bool WTSEnumerateSessionsW(IntPtr server, int reserved, int version, out IntPtr info, out int count);
+    [DllImport("wtsapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern bool WTSQuerySessionInformationW(IntPtr server, int sessionId, int infoClass, out IntPtr buffer, out int bytes);
+    [DllImport("wtsapi32.dll")] static extern void WTSFreeMemory(IntPtr p);
+    [DllImport("wtsapi32.dll", SetLastError = true)] static extern bool WTSQueryUserToken(int sessionId, out IntPtr token);
+    [DllImport("advapi32.dll", SetLastError = true)]
+    static extern bool DuplicateTokenEx(IntPtr token, uint access, IntPtr attrs, int impersonation, int type, out IntPtr newToken);
+    [DllImport("userenv.dll", SetLastError = true)] static extern bool CreateEnvironmentBlock(out IntPtr env, IntPtr token, bool inherit);
+    [DllImport("userenv.dll")] static extern bool DestroyEnvironmentBlock(IntPtr env);
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern bool CreateProcessAsUserW(IntPtr token, string app, string cmd, IntPtr pa, IntPtr ta, bool inherit,
+        uint flags, IntPtr env, string dir, ref STARTUPINFO si, out PROCESS_INFORMATION pi);
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+
+    const int WTSActive = 0, WTSUserName = 5;
+
+    public static List<(int session, string user)> Active()
+    {
+        var res = new List<(int, string)>();
+        if (!WTSEnumerateSessionsW(IntPtr.Zero, 0, 1, out var info, out int count)) return res;
+        try
+        {
+            int size = Marshal.SizeOf<WTS_SESSION_INFO>();
+            for (int i = 0; i < count; i++)
+            {
+                var s = Marshal.PtrToStructure<WTS_SESSION_INFO>(info + i * size);
+                if (s.State != WTSActive || s.SessionId == 0) continue;
+                if (!WTSQuerySessionInformationW(IntPtr.Zero, s.SessionId, WTSUserName, out var buf, out _)) continue;
+                var user = Marshal.PtrToStringUni(buf);
+                WTSFreeMemory(buf);
+                if (!string.IsNullOrEmpty(user)) res.Add((s.SessionId, user));
+            }
+        }
+        finally { WTSFreeMemory(info); }
+        return res;
+    }
+
+    public static string AgentMutexName(int session) => $@"Global\SafeKidsAgent-{session}";
+
+    public static bool AgentRunning(int session)
+    {
+        // Нужны оба признака: процесс SafeKids в этом сеансе и его метка (mutex).
+        bool process = System.Diagnostics.Process.GetProcessesByName("SafeKids").Any(p => p.SessionId == session);
+        if (!process) return false;
+        try
+        {
+            if (Mutex.TryOpenExisting(AgentMutexName(session), out var m)) { m.Dispose(); return true; }
+            return false;
+        }
+        catch (UnauthorizedAccessException) { return true; } // существует, но доступ запрещён — значит запущена
+    }
+
+    public static bool Launch(int session, string exe, string args)
+    {
+        IntPtr token = IntPtr.Zero, primary = IntPtr.Zero, env = IntPtr.Zero;
+        try
+        {
+            if (!WTSQueryUserToken(session, out token)) { Log.Write("WTSQueryUserToken: " + Marshal.GetLastWin32Error()); return false; }
+            if (!DuplicateTokenEx(token, 0x02000000 /*MAXIMUM_ALLOWED*/, IntPtr.Zero, 2 /*Impersonation*/, 1 /*Primary*/, out primary)) return false;
+            CreateEnvironmentBlock(out env, primary, false);
+            var si = new STARTUPINFO { cb = Marshal.SizeOf<STARTUPINFO>(), lpDesktop = @"winsta0\default" };
+            const uint CREATE_UNICODE_ENVIRONMENT = 0x400, CREATE_NO_WINDOW = 0x08000000;
+            if (!CreateProcessAsUserW(primary, exe, $"\"{exe}\" {args}", IntPtr.Zero, IntPtr.Zero, false,
+                    CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW, env, Path.GetDirectoryName(exe), ref si, out var pi))
+            {
+                Log.Write("CreateProcessAsUser: " + Marshal.GetLastWin32Error());
+                return false;
+            }
+            CloseHandle(pi.hProcess); CloseHandle(pi.hThread);
+            return true;
+        }
+        finally
+        {
+            if (env != IntPtr.Zero) DestroyEnvironmentBlock(env);
+            if (primary != IntPtr.Zero) CloseHandle(primary);
+            if (token != IntPtr.Zero) CloseHandle(token);
+        }
+    }
+}

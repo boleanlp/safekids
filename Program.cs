@@ -16,6 +16,13 @@ static class Program
 
         if (args.Contains("--agent")) { RunAgent(); return; }
 
+        // Служба: запускается планировщиком от имени SYSTEM.
+        if (args.Contains("--core"))
+        {
+            if (Installer.IsAdmin()) new CoreService().Run();
+            return;
+        }
+
         // Автообновление: запускается планировщиком от имени SYSTEM.
         if (args.Contains("--update") || args.Contains("--post-update"))
         {
@@ -39,6 +46,10 @@ static class Program
             return;
         }
 
+        // Перенос настроек из старой версии в закрытую папку.
+        if (File.Exists(Paths.OldConfigFile))
+            try { Installer.MigrateData(); } catch (Exception e) { Log.Write("migrate: " + e.Message); }
+
         // Даже администратор (или ребёнок, узнавший пароль Windows) должен знать PIN родителя.
         if (args.Contains("--uninstall"))
         {
@@ -54,11 +65,14 @@ static class Program
 
     static void RunAgent()
     {
-        using var mutex = new Mutex(true, @"Local\SafeKidsAgent", out bool first);
+        int session = System.Diagnostics.Process.GetCurrentProcess().SessionId;
+        using var mutex = new Mutex(true, Sessions.AgentMutexName(session), out bool first);
         if (!first) return;
-        if (File.Exists(Paths.StopFile) || !File.Exists(Paths.ConfigFile)) return;
-        var cfg = Store.Load<AppConfig>(Paths.ConfigFile);
-        if (!cfg.ChildUsers.Any(u => string.Equals(u, Environment.UserName, StringComparison.OrdinalIgnoreCase))) return;
-        Application.Run(new AgentContext(cfg));
+        if (File.Exists(Paths.StopFile)) return;
+        // Статус пишет служба. Нет статуса — служба ещё не запустилась, она сама запустит нас позже.
+        var status = AgentContext.ReadStatus();
+        if (status == null) return;
+        if (!status.ChildUsers.Any(u => string.Equals(u, Environment.UserName, StringComparison.OrdinalIgnoreCase))) return;
+        Application.Run(new AgentContext(status));
     }
 }

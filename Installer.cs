@@ -8,6 +8,7 @@ namespace SafeKids;
 public static class Installer
 {
     public const string TaskName = "SafeKids";
+    public const string CoreTaskName = "SafeKidsCore";
 
     public static bool IsAdmin()
     {
@@ -15,7 +16,41 @@ public static class Installer
         return new WindowsPrincipal(id).IsInRole(WindowsBuiltInRole.Administrator);
     }
 
-    public static bool IsInstalled => File.Exists(Paths.ConfigFile);
+    public static bool IsInstalled => File.Exists(Paths.ConfigFile) || File.Exists(Paths.OldConfigFile);
+
+    const string SYSTEM = "*S-1-5-18", ADMINS = "*S-1-5-32-544", USERS = "*S-1-5-32-545";
+
+    /// Переносит настройки из старого места (до 0.3) в закрытую папку и выставляет права.
+    public static void MigrateData()
+    {
+        Directory.CreateDirectory(Paths.PrivateDir);
+        Directory.CreateDirectory(Paths.PublicDir);
+        Directory.CreateDirectory(Paths.InboxDir);
+        foreach (var (oldF, newF) in new[] { (Paths.OldConfigFile, Paths.ConfigFile), (Paths.OldStateFile, Paths.StateFile) })
+        {
+            if (!File.Exists(oldF)) continue;
+            if (!File.Exists(newF)) File.Move(oldF, newF);
+            else File.Delete(oldF);
+            Log.Write("migrated " + oldF);
+        }
+        SecureDataDir();
+    }
+
+    /// Права на C:\ProgramData\SafeKids:
+    ///  - всё, кроме public и inbox: только SYSTEM и администраторы (ребёнок не видит токен, PIN и расписание);
+    ///  - public: ребёнок может только читать статус;
+    ///  - inbox: ребёнок может только создавать файлы-запросы, но не читать их.
+    public static void SecureDataDir()
+    {
+        var d = Paths.DataDir;
+        // Файлы, созданные старой версией от имени ребёнка, принадлежат ему — владелец может вернуть себе доступ.
+        Sys.Run("icacls", $"\"{d}\" /setowner {ADMINS} /T /C /Q");
+        Sys.Run("icacls", $"\"{d}\" /reset /T /C /Q");
+        var (code, output) = Sys.Run("icacls", $"\"{d}\" /inheritance:r /grant:r {SYSTEM}:(OI)(CI)F {ADMINS}:(OI)(CI)F {USERS}:(RX) /C /Q");
+        if (code != 0) throw new Exception("Не удалось защитить папку настроек: " + output.Trim());
+        Sys.Run("icacls", $"\"{Paths.PublicDir}\" /grant {USERS}:(OI)(CI)(RX) /C /Q");
+        Sys.Run("icacls", $"\"{Paths.InboxDir}\" /grant {USERS}:(WD,X) {USERS}:(OI)(IO)(W) /C /Q");
+    }
 
     /// Учётные записи Windows на этом компьютере: (имя, администратор ли).
     public static List<(string name, bool admin)> LocalUsers()
@@ -81,13 +116,13 @@ public static class Installer
             if (!string.Equals(Path.GetFullPath(self), Path.GetFullPath(Paths.InstalledExe), StringComparison.OrdinalIgnoreCase))
                 File.Copy(self, Paths.InstalledExe, true);
 
+            MigrateData();
             Store.Save(Paths.ConfigFile, cfg);
             var state = Store.Load<AppState>(Paths.StateFile);
             if (telegramOffset > state.TelegramOffset) state.TelegramOffset = telegramOffset;
             Store.Save(Paths.StateFile, state);
 
-            // Программа ребёнка работает от его имени и должна записывать состояние в эту папку.
-            Sys.Run("icacls", $"\"{Paths.DataDir}\" /grant *S-1-5-32-545:(OI)(CI)M /T /Q");
+            SecureDataDir();
 
             RegisterTasks();
             Log.Write("installed for: " + string.Join(", ", cfg.ChildUsers));
@@ -96,13 +131,21 @@ public static class Installer
         {
             try { File.Delete(Paths.StopFile); } catch { }
         }
-        // Если ребёнок уже вошёл в систему, запускаем программу у него сразу.
+        StartAll();
+    }
+
+    /// Запускает службу (она сама откроет программу у ребёнка, если он уже вошёл).
+    public static void StartAll()
+    {
+        Sys.Run("schtasks", $"/Run /TN {CoreTaskName}");
         Sys.Run("schtasks", $"/Run /TN {TaskName}");
     }
 
     /// Задачи планировщика: программа у ребёнка при входе и проверка обновлений от SYSTEM.
     public static void RegisterTasks()
     {
+        try { MigrateData(); } catch (Exception e) { Log.Write("migrate: " + e.Message); }
+        CreateTask(CoreTaskName, CoreTaskXml(), "службы");
         CreateTask(TaskName, TaskXml(), "автозапуска");
         CreateTask(Updater.TaskName, Updater.TaskXml(), "обновлений");
     }
@@ -118,6 +161,7 @@ public static class Installer
 
     public static void Uninstall()
     {
+        Sys.Run("schtasks", $"/Delete /TN {CoreTaskName} /F");
         Sys.Run("schtasks", $"/Delete /TN {TaskName} /F");
         Sys.Run("schtasks", $"/Delete /TN {Updater.TaskName} /F");
         StopAgents();
@@ -159,6 +203,47 @@ public static class Installer
   </Settings>
   <Actions Context="Author">
     <Exec><Command>"{Paths.InstalledExe}"</Command><Arguments>--agent</Arguments></Exec>
+  </Actions>
+</Task>
+""";
+
+    /// Служба: от имени SYSTEM, при загрузке и каждую минуту (если вдруг остановилась).
+    static string CoreTaskXml() => $"""
+<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo><Description>SafeKids: служба (расписание, Telegram, защита)</Description></RegistrationInfo>
+  <Triggers>
+    <BootTrigger>
+      <Enabled>true</Enabled>
+      <Repetition><Interval>PT1M</Interval><StopAtDurationEnd>false</StopAtDurationEnd></Repetition>
+    </BootTrigger>
+    <TimeTrigger>
+      <Enabled>true</Enabled>
+      <StartBoundary>2025-01-01T00:00:00</StartBoundary>
+      <Repetition><Interval>PT1M</Interval><StopAtDurationEnd>false</StopAtDurationEnd></Repetition>
+    </TimeTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id="Author"><UserId>S-1-5-18</UserId><RunLevel>HighestAvailable</RunLevel></Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <AllowHardTerminate>true</AllowHardTerminate>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
+    <IdleSettings><StopOnIdleEnd>false</StopOnIdleEnd><RestartOnIdle>false</RestartOnIdle></IdleSettings>
+    <AllowStartOnDemand>true</AllowStartOnDemand>
+    <Enabled>true</Enabled>
+    <Hidden>true</Hidden>
+    <RunOnlyIfIdle>false</RunOnlyIfIdle>
+    <WakeToRun>false</WakeToRun>
+    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+    <Priority>4</Priority>
+  </Settings>
+  <Actions Context="Author">
+    <Exec><Command>"{Paths.InstalledExe}"</Command><Arguments>--core</Arguments></Exec>
   </Actions>
 </Task>
 """;
