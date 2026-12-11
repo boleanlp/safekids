@@ -96,7 +96,7 @@ public class ReadingForm : Form
         Controls.Add(level);
         Lbl(status, "", 15, Fg, x + 40, y, w - 40 - 520, 64, ContentAlignment.MiddleLeft);
         Btn(skip, "Пропустить страницу", Color.FromArgb(60, 66, 85), x + w - 510, y + 6, 240, 52);
-        skip.Click += (_, _) => Skip();
+        skip.Visible = false;
         Btn(next, "Готово, дальше ▶", Accent, x + w - 250, y + 6, 250, 52);
         next.Click += (_, _) => Submit();
         y += 74;
@@ -175,7 +175,8 @@ public class ReadingForm : Form
         pageIndex = Math.Min(info.Next, book.Pages.Count - 1);
         books.Visible = false;
         page.Visible = true;
-        next.Visible = skip.Visible = bar.Visible = level.Visible = true;
+        next.Visible = bar.Visible = level.Visible = true;
+        skip.Visible = false; // пропуск страниц убран: так можно было пролистать всю книгу
         ShowPage();
         if (listener == null)
         {

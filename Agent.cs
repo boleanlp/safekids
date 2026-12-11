@@ -124,12 +124,13 @@ public class AgentContext : ApplicationContext
             foreach (var f in forms)
             {
                 if (!f.Visible) f.Show();
-                f.TopMost = true;
+                // Пока открыто чтение, не поднимаем экран блокировки поверх него (иначе экран мерцает).
+                if (!ReadingOpen) f.TopMost = true;
                 f.Refresh_();
             }
             if (ReadingOpen)
             {
-                if (Form.ActiveForm != reading) { reading.TopMost = true; reading.BringToFront(); reading.Activate(); }
+                if (Form.ActiveForm is not ReadingForm) { reading.BringToFront(); reading.Activate(); }
             }
             else if (Form.ActiveForm is not LockForm && forms.Count > 0) forms[0].Activate();
             tray.Text = "SafeKids: заблокировано";

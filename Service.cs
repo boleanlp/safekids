@@ -260,7 +260,7 @@ public partial class CoreService
             if (!cfg.ChildUsers.Contains(req.User ?? "", StringComparer.OrdinalIgnoreCase)) continue;
             if (req.Kind == "time") await RequestTime(req.User, req.Minutes is 15 or 30 or 60 ? req.Minutes : 30);
             else if (req.Kind == "pin") await TryPin(req.User, req.Pin ?? "");
-            else if (req.Kind is "read" or "skip") await HandleReading(req);
+            else if (req.Kind == "read") await HandleReading(req);
             else if (req.Kind == "start") StartSession(req.User);
             else if (req.Kind == "stop") StopSession(req.User);
         }
