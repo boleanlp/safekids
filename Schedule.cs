@@ -52,7 +52,7 @@ public class Schedule
         return s;
     }
 
-    static List<int> ParseDays(string text, out string error)
+    public static List<int> ParseDays(string text, out string error)
     {
         error = null;
         var res = new List<int>();
@@ -144,6 +144,30 @@ public class Schedule
         }
         return parts.Count == 0 ? "пн-вс закрыто" : string.Join("; ", parts);
     }
+
+    /// Часы минус закрытые отрезки (тренировки).
+    public Schedule Minus(Schedule closed)
+    {
+        var r = new Schedule();
+        for (int d = 0; d < 7; d++)
+            foreach (var w in Days[d])
+            {
+                var parts = new List<(int, int)> { w };
+                foreach (var c in closed.Days[d])
+                    parts = parts.SelectMany(p => c.end <= p.Item1 || c.start >= p.Item2
+                        ? new[] { p }
+                        : new[] { (p.Item1, c.start), (c.end, p.Item2) }.Where(x => x.Item2 > x.Item1).ToArray()).ToList();
+                r.Days[d].AddRange(parts);
+            }
+        foreach (var d in r.Days) d.Sort();
+        return r;
+    }
+
+    /// Сумма разрешённых минут в день.
+    public int Total(int d) => Days[d].Sum(w => w.end - w.start);
+
+    /// Конец последнего отрезка дня (минуты) или -1.
+    public int LastEnd(int d) => Days[d].Count == 0 ? -1 : Days[d].Max(w => w.end);
 
     public Schedule Clone()
     {

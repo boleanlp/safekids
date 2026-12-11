@@ -12,6 +12,8 @@ public class LockForm : Form
     readonly TextBox pinBox = new();
     readonly LinkLabel parentLink = new();
     readonly List<Button> requestButtons = new();
+    readonly Button readButton = new(), startButton = new();
+    readonly Label readNote = new();
 
     static readonly Color Bg = Color.FromArgb(24, 28, 40);
     static readonly Color Fg = Color.FromArgb(235, 238, 245);
@@ -37,7 +39,7 @@ public class LockForm : Form
 
     void BuildUi()
     {
-        box.Size = new Size(760, 640);
+        box.Size = new Size(760, 720);
         box.BackColor = Bg;
         Controls.Add(box);
         int y = 0;
@@ -47,10 +49,21 @@ public class LockForm : Form
             l.AutoSize = false; l.TextAlign = ContentAlignment.MiddleCenter;
             l.SetBounds(0, y, box.Width, h); box.Controls.Add(l); y += h; return l;
         }
-        L(clock, "", 64, Fg, 130, FontStyle.Bold);
+        L(clock, "", 54, Fg, 100, FontStyle.Bold);
         L(title, "🔒 Компьютер заблокирован", 26, Fg, 60);
         L(info, "", 15, Muted, 40);
-        y += 30;
+        y += 10;
+        startButton.Text = "▶ Начать";
+        startButton.Font = new Font("Segoe UI", 18, FontStyle.Bold);
+        startButton.FlatStyle = FlatStyle.Flat;
+        startButton.BackColor = Color.FromArgb(46, 160, 90);
+        startButton.ForeColor = Color.White;
+        startButton.Cursor = Cursors.Hand;
+        startButton.FlatAppearance.BorderSize = 0;
+        startButton.SetBounds((box.Width - 400) / 2, y, 400, 64);
+        startButton.Click += (_, _) => agent.Start();
+        box.Controls.Add(startButton);
+        y += 80;
 
         var ask = L(new Label(), "Попросить у родителя ещё времени:", 13, Muted, 34);
         int bw = 200, gap = 20, x = (box.Width - (bw * 3 + gap * 2)) / 2;
@@ -70,6 +83,19 @@ public class LockForm : Form
             x += bw + gap;
         }
         y += 70;
+        readButton.Text = "📖 Почитать вслух и заработать время";
+        readButton.Font = new Font("Segoe UI", 14);
+        readButton.FlatStyle = FlatStyle.Flat;
+        readButton.BackColor = Color.FromArgb(46, 140, 90);
+        readButton.ForeColor = Color.White;
+        readButton.Cursor = Cursors.Hand;
+        readButton.FlatAppearance.BorderSize = 0;
+        readButton.SetBounds((box.Width - 640) / 2, y, 640, 54);
+        readButton.Click += (_, _) => agent.OpenReading();
+        box.Controls.Add(readButton);
+        y += 58;
+        L(readNote, "", 11, Muted, 28);
+        y += 4;
         L(status, "", 13, Color.FromArgb(255, 210, 120), 60);
         y += 20;
 
@@ -122,8 +148,19 @@ public class LockForm : Form
         if (!main) return;
         clock.Text = DateTime.Now.ToString("HH:mm");
         info.Text = agent.LockedInfo();
+        startButton.Visible = agent.CanStart;
+        startButton.Text = $"▶ Начать (осталось {agent.LeftMinutes} мин)";
+        title.Text = agent.CanStart ? "⏸ Пауза" : "🔒 Компьютер заблокирован";
         status.Text = agent.StatusMessage;
         foreach (var b in requestButtons) b.Enabled = agent.HasBot;
+        var r = agent.Reading;
+        readButton.Visible = readNote.Visible = r != null && r.Enabled;
+        if (r != null)
+        {
+            readButton.Enabled = r.Allowed;
+            readNote.Text = !r.Allowed ? r.Note
+                : $"Каждые {r.WordsPerUnit} прочитанных слов — {r.MinutesPerUnit} минут. Сегодня заработано {r.TodayMinutes} из {r.CapMinutes}.";
+        }
         if (!agent.HasBot && string.IsNullOrEmpty(agent.StatusMessage))
             status.Text = "Telegram-бот не настроен — открыть может только родитель по PIN.";
     }

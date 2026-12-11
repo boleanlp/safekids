@@ -10,10 +10,26 @@ public class AppConfig
     public string PinHash { get; set; } = "";
     public string PinSalt { get; set; } = "";
     public List<string> ChildUsers { get; set; } = new();
-    public string Schedule { get; set; } = "пн-пт 15:00-19:00; сб,вс 10:00-20:00";
+    /// Разрешённые часы: когда вообще можно пользоваться компьютером.
+    public string Schedule { get; set; } = "пн-пт 14:30-21:00; сб,вс 11:00-21:00";
+    /// Закрытые отрезки внутри разрешённых часов (тренировки, кружки). Тот же формат, пусто = нет.
+    public string Closed { get; set; } = "";
+    /// Лимит минут на день, по дням недели (пн..вс). null = старые настройки, заполняется при загрузке.
+    public int[] Limits { get; set; }
     public int PinUnlockMinutes { get; set; } = 60;
     /// Часовой пояс, выбранный при установке. Ребёнок может сменить пояс в Windows, но на расписание это не влияет.
     public string TimeZoneId { get; set; } = "";
+
+    // Чтение вслух
+    public bool ReadingEnabled { get; set; } = true;
+    /// Сколько засчитанных слов дают награду (условная страница).
+    public int ReadWordsPerUnit { get; set; } = 200;
+    public int ReadMinutesPerUnit { get; set; } = 5;
+    public int ReadDailyCapMinutes { get; set; } = 60;
+    /// Какая доля слов страницы должна совпасть, %.
+    public int ReadMatchPercent { get; set; } = 60;
+    /// До скольких можно читать за время.
+    public string ReadUntil { get; set; } = "22:00";
 }
 
 /// То, что служба сообщает программе ребёнка (папка public, доступна только для чтения).
@@ -28,6 +44,14 @@ public class AgentStatus
     public bool HasBot { get; set; }
     public string Version { get; set; } = "";
     public List<AgentEvent> Events { get; set; } = new();
+    public ReadingStatus Reading { get; set; }
+    // Общий баланс времени на сегодня
+    /// Сколько минут осталось на сегодня (лимит + чтение + подарки − потрачено).
+    public int LeftMinutes { get; set; }
+    /// Идёт ли сейчас «игровое» время (ребёнок нажал «Начать»).
+    public bool Session { get; set; }
+    /// Можно ли сейчас нажать «Начать».
+    public bool CanStart { get; set; }
 }
 
 public class AgentEvent
@@ -35,6 +59,10 @@ public class AgentEvent
     public long Id { get; set; }
     public string User { get; set; }
     public string Text { get; set; } = "";
+    /// Ответ на страницу чтения: книга, страница и засчитана ли.
+    public string Book { get; set; }
+    public int Page { get; set; }
+    public bool? Ok { get; set; }
 }
 
 /// Запрос от программы ребёнка к службе (папка inbox, ребёнок может только создавать файлы).
@@ -44,6 +72,10 @@ public class InboxRequest
     public string User { get; set; } = "";
     public int Minutes { get; set; }
     public string Pin { get; set; } = "";
+    // чтение
+    public string Book { get; set; }
+    public int Page { get; set; }
+    public List<RecWord> Words { get; set; }
 }
 
 public class AppState
@@ -51,6 +83,23 @@ public class AppState
     public DateTime GrantUntilUtc { get; set; }
     public DateTime ForceLockUntilUtc { get; set; }
     public long TelegramOffset { get; set; }
+    // общий баланс: счётчики за день (по часовому поясу из настроек)
+    public string Day { get; set; } = "";
+    public double SpentSeconds { get; set; }
+    public int GiftMinutes { get; set; }
+    /// Ребёнок нажал «Начать», время идёт.
+    public bool Session { get; set; }
+    public DateTime LastAccountUtc { get; set; }
+    /// День, за который уже отправлен вечерний отчёт.
+    public string ReportDay { get; set; } = "";
+    // чтение: счётчики за день (по часовому поясу из настроек)
+    public string ReadDay { get; set; } = "";
+    public int ReadBank { get; set; }
+    public int ReadMinutesToday { get; set; }
+    public int ReadWordsToday { get; set; }
+    public int ReadPagesToday { get; set; }
+    /// Книга → следующая непрочитанная страница.
+    public Dictionary<string, int> BookProgress { get; set; } = new();
 }
 
 public static class Paths
