@@ -214,7 +214,7 @@ public partial class CoreService
         status.UpdatedUtc = nowUtc;
         try
         {
-            Store.Save(Paths.StatusFile, status);
+            Store.SaveQuick(Paths.StatusFile, status);
             lastStatusKey = key;
             lastStatusWrite = nowUtc;
         }

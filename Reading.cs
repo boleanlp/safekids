@@ -291,16 +291,7 @@ public static class BookImport
 
 public static class BookStore
 {
-    public static List<BookInfo> List()
-    {
-        try
-        {
-            if (File.Exists(ReadingPaths.BooksIndex))
-                return JsonSerializer.Deserialize<List<BookInfo>>(File.ReadAllText(ReadingPaths.BooksIndex)) ?? new();
-        }
-        catch (Exception e) { Log.Write("books index: " + e.Message); }
-        return new();
-    }
+    public static List<BookInfo> List() => Store.Load<List<BookInfo>>(ReadingPaths.BooksIndex);
 
     public static void Save(List<BookInfo> books) => Store.Save(ReadingPaths.BooksIndex, books);
 }

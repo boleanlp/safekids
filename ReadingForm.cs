@@ -56,7 +56,12 @@ public class ReadingForm : Form
 
         Lbl(header, "", 20, Fg, x, y, w - 220, 44, ContentAlignment.MiddleLeft, FontStyle.Bold);
         Btn(close, "✕ Закончить", Color.FromArgb(60, 66, 85), x + w - 200, y, 200, 44);
-        close.Click += (_, _) => Close();
+        close.Click += (_, _) =>
+        {
+            // Страница уже прочитана, но ещё не отправлена — не теряем её.
+            if (ReadEnough) Submit();
+            Close();
+        };
         y += 50;
         Lbl(today, "", 13, Muted, x, y, w, 30, ContentAlignment.MiddleLeft);
         y += 40;
@@ -247,8 +252,11 @@ public class ReadingForm : Form
     {
         double pct = pageWords.Count == 0 ? 0 : (double)matchedCount / pageWords.Count;
         barFill.Width = (int)(bar.Width * pct);
-        next.Enabled = !sending && pct * 100 >= (R?.MatchPercent ?? 60);
+        next.Enabled = ReadEnough;
     }
+
+    /// Прочитано достаточно слов, чтобы страницу можно было засчитать.
+    bool ReadEnough => book != null && !sending && pageWords.Count > 0 && 100.0 * matchedCount / pageWords.Count >= (R?.MatchPercent ?? 60);
 
     void Submit()
     {

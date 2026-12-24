@@ -185,7 +185,7 @@ public partial class CoreService
 
         var blocker = ReadingBlocker();
         if (blocker != null) { Answer(req.User, req, false, blocker); return; }
-        if (req.Page < progress) { Answer(req.User, req, false, "Эта страница уже засчитана раньше."); return; }
+        if (req.Page < progress) { Answer(req.User, req, true, "Эта страница уже засчитана раньше, читай дальше."); return; }
         if ((DateTime.UtcNow - lastReadUtc).TotalSeconds < 5) { Answer(req.User, req, false, "Слишком быстро. Читай страницу целиком."); return; }
 
         var heard = (req.Words ?? new()).Take(3000).ToList();
@@ -232,6 +232,7 @@ public partial class CoreService
         }
         var where = CreditReading(earned);
         Answer(req.User, req, true, $"✅ Страница засчитана! +{earned} мин. {where}");
+        WriteStatus(); // ребёнок видит ответ сразу, даже если Telegram отвечает долго
         await NotifyParents($"📖 {req.User} читает «{info.Title}» (стр. {req.Page + 1} из {book.Pages.Count}): +{earned} мин.\n" +
                             $"Сегодня за чтение: {st.ReadMinutesToday} из {cfg.ReadDailyCapMinutes} мин, {st.ReadPagesToday} стр., {st.ReadWordsToday} слов.");
     }
