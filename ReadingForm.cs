@@ -308,13 +308,15 @@ public class ReadingForm : Form
 
     void NextPage()
     {
-        if (pageIndex + 1 >= book.Pages.Count)
+        // Родитель мог переставить книгу вперёд командой /page.
+        int to = Math.Max(pageIndex + 1, R?.Books.FirstOrDefault(b => b.Id == book.Id)?.Next ?? 0);
+        if (to >= book.Pages.Count)
         {
             message.Text = "🎉 Книга закончилась! Выбери другую.";
             ShowBooks();
             return;
         }
-        pageIndex++;
+        pageIndex = to;
         ShowPage();
         status.Text = "🎤 Читай дальше.";
     }

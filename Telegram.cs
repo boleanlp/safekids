@@ -59,6 +59,7 @@ public class Tg
             new { command = "pin", description = "Сменить PIN: /pin 1234" },
             new { command = "read", description = "Чтение вслух: итоги и настройки" },
             new { command = "books", description = "Книги для чтения" },
+            new { command = "page", description = "С какой страницы продолжить книгу: /page 1 37" },
             new { command = "update", description = "Проверить и установить обновление" },
             new { command = "help", description = "Помощь" },
         }

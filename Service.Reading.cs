@@ -291,6 +291,30 @@ public partial class CoreService
         await tg.Send(chat, "📚 Книги на компьютере. Новую книгу пришлите файлом.", BooksKeyboard());
     }
 
+    /// /page — список книг с номерами; /page 1 37 — первую книгу продолжить с 37-й страницы.
+    async Task PageCommand(long chat, string arg)
+    {
+        if (books.Count == 0) { await BooksCommand(chat); return; }
+        var n = arg.Split(new[] { ' ', ',' }, StringSplitOptions.RemoveEmptyEntries).Select(x => int.TryParse(x, out var v) ? v : -1).ToArray();
+        if (n.Length != 2 || n[0] < 1 || n[0] > books.Count)
+        {
+            var list = string.Join("\n", books.Select((b, i) =>
+            {
+                int next = st.BookProgress.TryGetValue(b.Id, out var v) ? v : 0;
+                return $"{i + 1}. {b.Title} — " + (next >= b.Pages ? "прочитана" : $"стр. {next + 1} из {b.Pages}");
+            }));
+            await tg.Send(chat, $"🔖 С какой страницы продолжить:\n{list}\n\nЧтобы изменить, напишите номер книги и страницу, например: /page 1 37");
+            return;
+        }
+        var book = books[n[0] - 1];
+        if (n[1] < 1 || n[1] > book.Pages) { await tg.Send(chat, $"В книге «{book.Title}» страницы от 1 до {book.Pages}."); return; }
+        st.BookProgress[book.Id] = n[1] - 1;
+        SaveState();
+        lastStatusKey = "";
+        Log.Write($"page set via telegram: {book.Title}, {n[1]}");
+        await tg.Send(chat, $"✅ «{book.Title}» продолжится со стр. {n[1]} из {book.Pages}. Если книга сейчас открыта на компьютере, пусть ребёнок закроет её и откроет снова.", Tg.ParentKeyboard);
+    }
+
     object BooksKeyboard() => new
     {
         inline_keyboard = books.Select(b =>
