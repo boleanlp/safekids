@@ -5,3 +5,6 @@ out/
 .vs/
 config.json
 state.json
+
+tests/**/bin/
+tests/**/obj/

@@ -103,6 +103,7 @@ public static class Installer
         {
             try { p.Kill(); p.WaitForExit(3000); } catch (Exception e) { Log.Write("kill: " + e.Message); }
         }
+        try { File.Delete(Paths.RunningFile); } catch { } // остановили сами, это не сбой
         Sys.ClearTaskManagerPolicyForLoadedUsers();
     }
 
@@ -150,6 +151,14 @@ public static class Installer
         CreateTask(Updater.TaskName, Updater.TaskXml(), "обновлений");
     }
 
+    /// Все три задачи на месте и включены.
+    public static bool TasksHealthy() => new[] { CoreTaskName, TaskName, Updater.TaskName }.All(name =>
+    {
+        var (code, xml) = Sys.Run("schtasks", $"/Query /TN {name} /XML", quiet: true);
+        int settings = xml.IndexOf("<Settings>", StringComparison.Ordinal);
+        return code == 0 && (settings < 0 || !xml[settings..].Contains("<Enabled>false</Enabled>"));
+    });
+
     static void CreateTask(string name, string xmlText, string what)
     {
         var xml = Path.Combine(Path.GetTempPath(), $"safekids-{name}.xml");
@@ -175,7 +184,7 @@ public static class Installer
     static string TaskXml() => $"""
 <?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
-  <RegistrationInfo><Description>SafeKids: блокировка компьютера по расписанию</Description></RegistrationInfo>
+  <RegistrationInfo><Description>{App.Title}: блокировка компьютера по расписанию</Description></RegistrationInfo>
   <Triggers>
     <LogonTrigger>
       <Enabled>true</Enabled>
@@ -211,7 +220,7 @@ public static class Installer
     static string CoreTaskXml() => $"""
 <?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
-  <RegistrationInfo><Description>SafeKids: служба (расписание, Telegram, защита)</Description></RegistrationInfo>
+  <RegistrationInfo><Description>{App.Title}: служба (расписание, Telegram, защита)</Description></RegistrationInfo>
   <Triggers>
     <BootTrigger>
       <Enabled>true</Enabled>

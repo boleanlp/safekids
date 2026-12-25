@@ -43,13 +43,22 @@ public partial class CoreService
 
     void RollDay(DateTime nowUtc)
     {
-        RollReadingDay();
         var day = Local(nowUtc).ToString("yyyy-MM-dd");
-        if (st.Day == day) return;
-        st.Day = day;
-        st.SpentSeconds = 0;
-        st.GiftMinutes = 0;
-        st.Session = false;
+        if (st.Day == day && st.ReadDay == day) return;
+        if (st.Day != day)
+        {
+            if (st.Day.Length > 0) SaveHistory();
+            st.Day = day;
+            st.SpentSeconds = 0;
+            st.GiftMinutes = 0;
+            st.AsksToday = st.AsksGranted = st.GrantMinutes = 0;
+            st.Session = false;
+        }
+        if (st.ReadDay != day)
+        {
+            st.ReadDay = day;
+            st.ReadBank = st.ReadMinutesToday = st.ReadWordsToday = st.ReadPagesToday = 0;
+        }
         SaveState();
     }
 
@@ -60,12 +69,12 @@ public partial class CoreService
         if (!st.Session) return;
         var delta = (nowUtc - st.LastAccountUtc).TotalSeconds;
         st.LastAccountUtc = nowUtc;
-        // Пока открыто PIN-кодом или подарком вне часов — баланс не тратится.
-        bool counting = !ForceLocked(nowUtc) && st.GrantUntilUtc <= nowUtc;
+        // Пока открыто PIN-кодом или подарком вне часов, а также во время перерыва для глаз — баланс не тратится.
+        bool counting = !ForceLocked(nowUtc) && st.GrantUntilUtc <= nowUtc && nowUtc >= breakUntilUtc;
         if (counting && delta > 0 && delta < 120) st.SpentSeconds += delta; // большой разрыв = компьютер был выключен
         string end = null;
         if (ForceLocked(nowUtc)) end = "";
-        else if (LeftSeconds(nowUtc) <= 0) end = "Время на сегодня закончилось. Можно почитать вслух или попросить у родителя.";
+        else if (LeftSeconds(nowUtc) <= 0) end = "Время на сегодня закончилось. Можно почитать вслух или нажать «Ещё время».";
         else if (!InHours(nowUtc) && st.GrantUntilUtc <= nowUtc)
             end = InTraining(nowUtc) ? "Время тренировки — компьютер закрыт." : "По расписанию компьютер закрыт.";
         if (end != null)
@@ -167,6 +176,7 @@ public partial class CoreService
         var text = $"📋 Итог дня ({ChildName}): за компьютером {SpentMinutes} мин из {TotalToday(nowUtc)}.\n" +
                    $"Лимит {LimitToday(nowUtc)} мин, за чтение +{st.ReadMinutesToday}" + (st.GiftMinutes > 0 ? $", подарено +{st.GiftMinutes}" : "") + ".";
         if (st.ReadPagesToday > 0) text += $"\n📖 Прочитано {st.ReadPagesToday} стр., {st.ReadWordsToday} слов.";
+        if (st.AsksToday > 0) text += $"\n🔔 Просьб о времени: {st.AsksToday}, одобрено {st.AsksGranted}.";
         if (ForceLocked(nowUtc)) text += "\n🔒 Сегодня был заблокирован вами.";
         await NotifyParents(text);
     }

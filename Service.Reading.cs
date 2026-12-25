@@ -16,6 +16,7 @@ public partial class CoreService
     void StartReading()
     {
         books = BookStore.List();
+        CheckProgress();
         _ = Task.Run(ModelLoop);
     }
 
@@ -96,14 +97,7 @@ public partial class CoreService
 
     // ---------- состояние ----------
 
-    void RollReadingDay()
-    {
-        var day = Local(DateTime.UtcNow).ToString("yyyy-MM-dd");
-        if (st.ReadDay == day) return;
-        st.ReadDay = day;
-        st.ReadBank = st.ReadMinutesToday = st.ReadWordsToday = st.ReadPagesToday = 0;
-        SaveState();
-    }
+    void RollReadingDay() => RollDay(DateTime.UtcNow);
 
     /// Читать за время можно до конца сегодняшних разрешённых часов.
     DateTime DeadlineUtc() => HoursEndTodayUtc(DateTime.UtcNow) ?? DateTime.MinValue;
@@ -125,10 +119,9 @@ public partial class CoreService
         if (!cfg.ReadingEnabled) return "Чтение за время выключено родителем.";
         if (!VoskNative.Ready) return modelNote.Length > 0 ? modelNote : "Готовлю распознавание речи…";
         if (!ReadingPaths.ModelReady) return modelNote.Length > 0 ? modelNote : "Готовлю распознавание речи…";
-        if (st.ForceLockUntilUtc > DateTime.UtcNow) return "Родитель заблокировал компьютер до конца дня. Сегодня чтение за время не работает.";
+        if (st.ForceLockUntilUtc > DateTime.UtcNow) return "Сегодня чтение закрыто родителем.";
         if (!BeforeDeadline()) return HoursEndTodayUtc(DateTime.UtcNow) == null ? "Сегодня компьютер по расписанию закрыт, читать за время нельзя." : $"Читать за время можно до {UntilText}. Приходи завтра!";
-        if (st.ReadMinutesToday >= cfg.ReadDailyCapMinutes) return $"Сегодня уже заработано {cfg.ReadDailyCapMinutes} мин — это максимум на день.";
-        if (books.Count == 0) return "Книг пока нет. Попроси родителя отправить книгу в Telegram-бот.";
+        if (books.Count == 0) return "Книг пока нет. Родитель может прислать книгу через Telegram-бот.";
         return null;
     }
 
@@ -178,9 +171,7 @@ public partial class CoreService
 
         if (req.Kind == "skip")
         {
-            if (req.Page >= progress) { st.BookProgress[info.Id] = req.Page + 1; SaveState(); }
-            Log.Write($"reading: {req.User} skipped page {req.Page + 1} of {info.Title}");
-            return;
+            return; // пропуск страниц убран в 0.5.1
         }
 
         var blocker = ReadingBlocker();
@@ -209,7 +200,7 @@ public partial class CoreService
         }
 
         lastReadUtc = DateTime.UtcNow;
-        st.BookProgress[info.Id] = req.Page + 1;
+        SetProgress(info, req.Page + 1, save: false);
         st.ReadPagesToday++;
         st.ReadWordsToday += pageWords.Count;
         st.ReadBank += pageWords.Count;
@@ -227,11 +218,17 @@ public partial class CoreService
 
         if (earned == 0)
         {
-            Answer(req.User, req, true, $"✅ Страница засчитана! До +{cfg.ReadMinutesPerUnit} мин осталось {unit - st.ReadBank} слов.");
+            // После дневного максимума страницы идут в зачёт книги, но минут больше не дают.
+            if (st.ReadMinutesToday >= cfg.ReadDailyCapMinutes)
+            {
+                Answer(req.User, req, true, "Страница засчитана! Минут на сегодня уже максимум, но место в книге сохранено.");
+                return;
+            }
+            Answer(req.User, req, true, $"Страница засчитана! До +{cfg.ReadMinutesPerUnit} мин осталось {unit - st.ReadBank} слов.");
             return;
         }
         var where = CreditReading(earned);
-        Answer(req.User, req, true, $"✅ Страница засчитана! +{earned} мин. {where}");
+        Answer(req.User, req, true, $"Страница засчитана, +{earned} мин! {where}");
         WriteStatus(); // ребёнок видит ответ сразу, даже если Telegram отвечает долго
         await NotifyParents($"📖 {req.User} читает «{info.Title}» (стр. {req.Page + 1} из {book.Pages.Count}): +{earned} мин.\n" +
                             $"Сегодня за чтение: {st.ReadMinutesToday} из {cfg.ReadDailyCapMinutes} мин, {st.ReadPagesToday} стр., {st.ReadWordsToday} слов.");
@@ -308,8 +305,9 @@ public partial class CoreService
         }
         var book = books[n[0] - 1];
         if (n[1] < 1 || n[1] > book.Pages) { await tg.Send(chat, $"В книге «{book.Title}» страницы от 1 до {book.Pages}."); return; }
-        st.BookProgress[book.Id] = n[1] - 1;
-        SaveState();
+        int before = st.BookProgress.TryGetValue(book.Id, out var old) ? old : 0;
+        SetProgress(book, n[1] - 1);
+        if (n[1] - 1 < before) QueueNotice($"🔖 «{book.Title}» вернули со стр. {before + 1} на стр. {n[1]} командой /page.", except: chat);
         lastStatusKey = "";
         Log.Write($"page set via telegram: {book.Title}, {n[1]}");
         await tg.Send(chat, $"✅ «{book.Title}» продолжится со стр. {n[1]} из {book.Pages}. Если книга сейчас открыта на компьютере, пусть ребёнок закроет её и откроет снова.", Tg.ParentKeyboard);
@@ -336,14 +334,15 @@ public partial class CoreService
             books.Remove(b);
             BookStore.Save(books);
             try { File.Delete(ReadingPaths.BookFile(b.Id)); } catch { }
-            st.BookProgress.Remove(b.Id);
-            SaveState();
+            RemoveProgress(b);
+            QueueNotice($"🗑 Книгу «{b.Title}» удалили через бота, место в ней тоже удалено.", except: chat);
             Log.Write("book deleted: " + b.Title);
         }
         else if (p[1] == "r")
         {
-            st.BookProgress.Remove(b.Id);
-            SaveState();
+            RemoveProgress(b);
+            Log.Write("book restarted via telegram: " + b.Title);
+            QueueNotice($"🔖 «{b.Title}» начнётся с первой страницы: книгу сбросили кнопкой ↺ в /books.", except: chat);
         }
         lastStatusKey = "";
         if (books.Count == 0) await tg.Edit(chat, msgId, "📚 Книг больше нет. Пришлите файл книги, чтобы добавить.");
@@ -366,13 +365,15 @@ public partial class CoreService
             Directory.CreateDirectory(ReadingPaths.BooksDir);
             File.WriteAllText(ReadingPaths.BookFile(id), text, new System.Text.UTF8Encoding(false));
             var pages = Book.Paginate(text);
+            var same = books.FirstOrDefault(b => string.Equals(b.Title, title, StringComparison.OrdinalIgnoreCase));
             var info = new BookInfo { Id = id, Title = title, Pages = pages.Count, Words = Words.Of(text).Count };
             books.Add(info);
             BookStore.Save(books);
             lastStatusKey = "";
             Log.Write($"book added: {title}, {info.Pages} pages");
             await tg.Send(chat, $"📚 Добавлена книга «{title}»: {info.Pages} стр., около {info.Words} слов.\n" +
-                                $"Начало: «{Short(pages.FirstOrDefault() ?? "")}»\n\nЕсли начало выглядит странно (оглавление, предисловие), ребёнок может пропустить страницы.", Tg.ParentKeyboard);
+                                $"Начало: «{Short(pages.FirstOrDefault() ?? "")}»\n\nЕсли начало выглядит странно (оглавление, предисловие), начните книгу с нужной страницы командой /page." +
+                                (same == null ? "" : $"\n\n🔖 Книга с таким названием уже была, но её текст отличается, поэтому новая начнётся с первой страницы. Старая остаётся в /books, место в ней сохранено."), Tg.ParentKeyboard);
         }
         catch (Exception e)
         {

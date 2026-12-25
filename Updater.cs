@@ -20,6 +20,8 @@ public static class Updater
     /// Время последней проверки. Лежит в папке программы, куда ребёнок писать не может.
     static string LastCheckFile => Path.Combine(Paths.InstallDir, "last-update-check");
     static string NewExe => Path.Combine(Paths.InstallDir, "SafeKids.new");
+    /// Версия, которая не смогла запуститься на этом компьютере: сами её больше не ставим (только по /update).
+    static string BadVersionFile => Path.Combine(Paths.InstallDir, "bad-version");
     static string OldExe => Path.Combine(Paths.InstallDir, "SafeKids.old");
 
     public static Version Current
@@ -38,6 +40,7 @@ public static class Updater
     {
         using var mutex = new Mutex(true, @"Global\SafeKidsUpdater", out bool first);
         if (!first) return;
+        try { Guard(); } catch (Exception e) { Log.Write("guard: " + e.Message); }
         try { if (File.Exists(OldExe)) File.Delete(OldExe); } catch { }
 
         bool requested = File.Exists(RequestFile);
@@ -56,9 +59,8 @@ public static class Updater
 
         try
         {
-            var result = CheckAndInstall();
+            var result = CheckAndInstall(requested);
             Log.Write("update: " + result);
-            if (requested) NotifyParents(result);
         }
         catch (Exception e)
         {
@@ -67,7 +69,40 @@ public static class Updater
         }
     }
 
-    static string CheckAndInstall()
+    /// Присмотр за службой (раз в 10 минут). Если она не работает и не поднялась сама — запускаем заново.
+    static void Guard()
+    {
+        if (!File.Exists(Paths.ConfigFile)) return;
+        // Флаг «stop» живёт несколько секунд во время установки. Если он остался надолго, блокировка не работает.
+        if (File.Exists(Paths.StopFile) && DateTime.UtcNow - File.GetLastWriteTimeUtc(Paths.StopFile) > TimeSpan.FromMinutes(15))
+        {
+            Log.Write("guard: stale stop file removed");
+            File.Delete(Paths.StopFile);
+        }
+        if (CoreRunning()) return;
+        Thread.Sleep(75_000); // задача службы сама повторяется каждую минуту, даём ей шанс
+        if (CoreRunning() || File.Exists(Paths.StopFile)) return;
+        Log.Write("guard: core is not running, starting");
+        Installer.RegisterTasks();
+        Installer.StartAll();
+        Thread.Sleep(10_000);
+        NotifyParents(CoreRunning()
+            ? $"🛠 {App.Title} на компьютере не работал, я запустил его снова."
+            : $"❗ {App.Title} на компьютере не работает и не запускается. Блокировка сейчас может не действовать.");
+    }
+
+    static bool CoreRunning()
+    {
+        try
+        {
+            if (!Mutex.TryOpenExisting(@"Global\SafeKidsCore", out var m)) return false;
+            m.Dispose();
+            return true;
+        }
+        catch (UnauthorizedAccessException) { return true; }
+    }
+
+    static string CheckAndInstall(bool requested)
     {
         using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
         http.DefaultRequestHeaders.UserAgent.ParseAdd("SafeKids-Updater/" + CurrentText);
@@ -80,7 +115,14 @@ public static class Updater
         if (!Version.TryParse(tag.TrimStart('v', 'V'), out var latest))
             throw new Exception("непонятная версия в релизе: " + tag);
         latest = new Version(latest.Major, latest.Minor, Math.Max(latest.Build, 0));
-        if (latest <= Current) return $"✅ Уже установлена последняя версия {CurrentText}.";
+        if (latest <= Current) 
+        {
+            var same = $"✅ Уже установлена последняя версия {CurrentText}.";
+            if (requested) NotifyParents(same);
+            return same;
+        }
+        if (!requested && File.Exists(BadVersionFile) && File.ReadAllText(BadVersionFile).Trim() == latest.ToString(3))
+            return $"version {latest.ToString(3)} failed here before, skipped";
 
         JsonElement asset = default;
         bool found = false;
@@ -101,11 +143,69 @@ public static class Updater
                 throw new Exception("контрольная сумма не совпала");
         }
 
+        if (requested) NotifyParents($"⬇️ Устанавливаю версию {latest.ToString(3)}…");
+        return Install(bytes, latest);
+    }
+
+    /// Установка из файла на этом же компьютере (от администратора): для проверки обновления без публикации.
+    public static void InstallFile(string path)
+    {
+        using var mutex = new Mutex(true, @"Global\SafeKidsUpdater", out bool first);
+        if (!first || !File.Exists(Paths.ConfigFile)) return;
+        var v = System.Diagnostics.FileVersionInfo.GetVersionInfo(path);
+        try { Log.Write("install file: " + Install(File.ReadAllBytes(path), new Version(v.FileMajorPart, v.FileMinorPart, v.FileBuildPart))); }
+        catch (Exception e) { Log.Write("install file: " + e); }
+    }
+
+    static string Install(byte[] bytes, Version latest)
+    {
         File.WriteAllBytes(NewExe, bytes);
+        var started = DateTime.UtcNow;
         Swap();
         // Новая версия сама перерегистрирует задачи, запустит программу у ребёнка и напишет родителю.
         Process.Start(new ProcessStartInfo(Paths.InstalledExe, "--post-update " + CurrentText) { UseShellExecute = false });
-        return $"⬇️ Устанавливаю версию {latest.ToString(3)}…";
+        // До компьютера ребёнка не добраться, поэтому проверяем, что новая версия ожила, иначе возвращаем прежнюю.
+        if (Alive(latest, started))
+        {
+            try { File.Delete(BadVersionFile); } catch { }
+            return $"installed {latest.ToString(3)}";
+        }
+        Rollback(latest);
+        return $"{latest.ToString(3)} did not start, rolled back to {CurrentText}";
+    }
+
+    /// Служба новой версии написала свежий статус в течение трёх минут.
+    static bool Alive(Version v, DateTime sinceUtc)
+    {
+        for (int i = 0; i < 90; i++)
+        {
+            Thread.Sleep(2000);
+            var s = AgentContext.ReadStatus();
+            if (s != null && s.Version == v.ToString(3) && s.UpdatedUtc > sinceUtc) return true;
+        }
+        return false;
+    }
+
+    static void Rollback(Version bad)
+    {
+        Log.Write($"rollback from {bad} to {CurrentText}");
+        try
+        {
+            Installer.StopAgents();
+            var broken = Path.Combine(Paths.InstallDir, "SafeKids.bad");
+            if (File.Exists(broken)) File.Delete(broken);
+            File.Move(Paths.InstalledExe, broken);
+            try { File.Move(OldExe, Paths.InstalledExe); }
+            catch { File.Move(broken, Paths.InstalledExe); throw; }
+            File.WriteAllText(BadVersionFile, bad.ToString(3));
+        }
+        finally
+        {
+            try { File.Delete(Paths.StopFile); } catch { }
+            Installer.RegisterTasks();
+            Installer.StartAll();
+        }
+        NotifyParents($"↩️ Версия {bad.ToString(3)} не запустилась на этом компьютере, я вернул прежнюю {CurrentText}. Всё работает как раньше.");
     }
 
     /// Меняет exe на новый. Запущенный exe нельзя перезаписать, но можно переименовать.
@@ -132,7 +232,7 @@ public static class Updater
         {
             Installer.RegisterTasks();
             Log.Write($"updated {fromVersion} -> {CurrentText}");
-            NotifyParents($"✅ SafeKids обновлён: {fromVersion} → {CurrentText}. Настройки сохранены.");
+            NotifyParents($"✅ {App.Title} обновлён: {fromVersion} → {CurrentText}. Настройки сохранены.");
         }
         catch (Exception e)
         {
@@ -159,7 +259,7 @@ public static class Updater
     public static string TaskXml() => $"""
 <?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
-  <RegistrationInfo><Description>SafeKids: проверка обновлений</Description></RegistrationInfo>
+  <RegistrationInfo><Description>{App.Title}: проверка обновлений</Description></RegistrationInfo>
   <Triggers>
     <BootTrigger>
       <Enabled>true</Enabled>

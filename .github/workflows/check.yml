@@ -19,8 +19,11 @@ jobs:
           dotnet-version: '8.0.x'
       - name: Собрать
         run: dotnet publish SafeKids.csproj -c Release -o out
-      - name: Сведения о компьютере
+      - name: Проверить обновление с 0.5.1 и экраны
         shell: pwsh
-        run: |
-          Get-Process -Id $PID | Select-Object SessionId; query user; whoami
-          Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.Screen]::AllScreens
+        run: ./tests/windows.ps1 -NewExe "$PWD\out\SafeKids.exe"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shots
+          path: shots

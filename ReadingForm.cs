@@ -1,21 +1,14 @@
 namespace SafeKids;
 
-/// Экран чтения вслух: выбор книги, страница крупным шрифтом, подсветка прочитанных слов.
+/// Экран чтения вслух: выбор книги, страница крупным шрифтом, прочитанные слова меняют цвет.
 /// Сама программа только показывает прогресс; засчитывает страницу и даёт минуты служба.
-public class ReadingForm : Form
+public class ReadingForm : CanvasForm
 {
-    static readonly Color Bg = Color.FromArgb(24, 28, 40);
-    static readonly Color Fg = Color.FromArgb(235, 238, 245);
-    static readonly Color Muted = Color.FromArgb(150, 160, 180);
-    static readonly Color Done = Color.FromArgb(120, 220, 140);
-    static readonly Color Accent = Color.FromArgb(76, 130, 255);
-
     readonly AgentContext agent;
-    readonly Label header = new(), today = new(), status = new(), message = new();
-    readonly RichTextBox page = new();
-    readonly Panel bar = new(), barFill = new(), level = new(), levelFill = new();
-    readonly Button next = new(), skip = new(), close = new();
-    readonly FlowLayoutPanel books = new();
+    readonly BooksView books = new();
+    readonly ReadView page = new();
+    readonly BreakView rest = new();
+    readonly ChildPrefs.Data prefs = ChildPrefs.Load();
     readonly System.Windows.Forms.Timer timer = new() { Interval = 1000 };
 
     SpeechListener listener;
@@ -26,116 +19,85 @@ public class ReadingForm : Form
     int matchedCount;
     bool sending;
     DateTime sentUtc;
-    DateTime pageStartedUtc;
-    bool closing;
+    /// Что сказать вместо обычного «Слушаю…», и до какого времени.
+    string notice = "";
+    DateTime noticeUntil;
+    string problem = "";
+    DateTime restUntil, lastRest = DateTime.UtcNow;
 
-    public ReadingForm(AgentContext agent)
+    public ReadingForm(AgentContext agent) : base(Screen.PrimaryScreen!.Bounds)
     {
         this.agent = agent;
-        FormBorderStyle = FormBorderStyle.None;
-        StartPosition = FormStartPosition.Manual;
-        Bounds = Screen.PrimaryScreen!.Bounds;
-        TopMost = true;
-        ShowInTaskbar = false;
-        BackColor = Bg;
-        ForeColor = Fg;
-        Text = "SafeKids — чтение";
-        BuildUi();
-        timer.Tick += (_, _) => { RefreshInfo(); CheckTimeout(); };
-        timer.Start();
-        agent.Message += OnMessage;
-        agent.ReadingAnswer += OnAnswer;
-        ShowBooks();
-    }
-
-    void BuildUi()
-    {
-        int w = Math.Min(1200, ClientSize.Width - 80);
-        int x = (ClientSize.Width - w) / 2;
-        int y = 30;
-
-        Lbl(header, "", 20, Fg, x, y, w - 220, 44, ContentAlignment.MiddleLeft, FontStyle.Bold);
-        Btn(close, "✕ Закончить", Color.FromArgb(60, 66, 85), x + w - 200, y, 200, 44);
-        close.Click += (_, _) =>
+        page.Size = prefs.ReadSize;
+        books.Back = Close;
+        books.Open = b => _ = OpenBook(b);
+        page.Finish = () =>
         {
             // Страница уже прочитана, но ещё не отправлена — не теряем её.
             if (ReadEnough) Submit();
             Close();
         };
-        y += 50;
-        Lbl(today, "", 13, Muted, x, y, w, 30, ContentAlignment.MiddleLeft);
-        y += 40;
-
-        int pageH = ClientSize.Height - y - 230;
-        page.SetBounds(x, y, w, pageH);
-        page.ReadOnly = true;
-        page.BorderStyle = BorderStyle.None;
-        page.BackColor = Bg;
-        page.ForeColor = Fg;
-        page.Font = new Font("Segoe UI", 26);
-        page.ScrollBars = RichTextBoxScrollBars.Vertical;
-        page.TabStop = false;
-        page.Cursor = Cursors.Arrow;
-        page.Enter += (_, _) => next.Focus();
-        Controls.Add(page);
-
-        books.SetBounds(x, y, w, pageH);
-        books.FlowDirection = FlowDirection.TopDown;
-        books.WrapContents = false;
-        books.AutoScroll = true;
-        Controls.Add(books);
-        y += pageH + 16;
-
-        bar.SetBounds(x, y, w, 14);
-        bar.BackColor = Color.FromArgb(50, 56, 75);
-        barFill.SetBounds(0, 0, 0, 14);
-        barFill.BackColor = Done;
-        bar.Controls.Add(barFill);
-        Controls.Add(bar);
-        y += 24;
-
-        level.SetBounds(x, y + 12, 24, 40);
-        level.BackColor = Color.FromArgb(50, 56, 75);
-        levelFill.BackColor = Accent;
-        level.Controls.Add(levelFill);
-        Controls.Add(level);
-        Lbl(status, "", 15, Fg, x + 40, y, w - 40 - 520, 64, ContentAlignment.MiddleLeft);
-        Btn(skip, "Пропустить страницу", Color.FromArgb(60, 66, 85), x + w - 510, y + 6, 240, 52);
-        skip.Visible = false;
-        Btn(next, "Готово, дальше ▶", Accent, x + w - 250, y + 6, 250, 52);
-        next.Click += (_, _) => Submit();
-        y += 74;
-        Lbl(message, "", 14, Color.FromArgb(255, 210, 120), x, y, w, 50, ContentAlignment.MiddleLeft);
+        page.Next = Submit;
+        page.Smaller = () => Resize_(-3);
+        page.Larger = () => Resize_(3);
+        page.ToggleEvening = agent.ToggleEvening;
+        rest.Done = EndRest;
+        timer.Tick += (_, _) => { CheckTimeout(); TickRest(); RefreshInfo(); };
+        timer.Start();
+        agent.ReadingAnswer += OnAnswer;
+        ShowBooks();
     }
 
-    void Lbl(Label l, string text, float size, Color color, int x, int y, int w, int h, ContentAlignment align, FontStyle style = FontStyle.Regular)
+    void Resize_(float d)
     {
-        l.Text = text; l.Font = new Font("Segoe UI", size, style); l.ForeColor = color;
-        l.AutoSize = false; l.TextAlign = align; l.SetBounds(x, y, w, h);
-        Controls.Add(l);
-    }
-
-    void Btn(Button b, string text, Color bg, int x, int y, int w, int h)
-    {
-        b.Text = text; b.Font = new Font("Segoe UI", 13); b.FlatStyle = FlatStyle.Flat;
-        b.BackColor = bg; b.ForeColor = Color.White; b.Cursor = Cursors.Hand;
-        b.FlatAppearance.BorderSize = 0; b.SetBounds(x, y, w, h);
-        Controls.Add(b);
+        page.Size = prefs.ReadSize = Math.Clamp(page.Size + d, 20, 44);
+        ChildPrefs.Save(prefs);
+        Invalidate();
     }
 
     ReadingStatus R => agent.Reading;
 
-    void RefreshInfo()
+    void Tell(string text, int seconds = 8) { notice = text; noticeUntil = DateTime.UtcNow.AddSeconds(seconds); RefreshInfo(); }
+
+    int settle;
+    string shown = "";
+
+    /// Обновляет подписи; перерисовывает, только если что-то изменилось.
+    public void RefreshInfo()
     {
+        View.Evening = agent.Evening;
         var r = R;
-        if (r == null) return;
-        int left = Math.Max(0, r.WordsPerUnit - r.Bank);
-        today.Text = $"Сегодня заработано {r.TodayMinutes} из {r.CapMinutes} мин. "
-                     + (r.TodayMinutes < r.CapMinutes ? $"До следующих +{r.MinutesPerUnit} мин осталось прочитать {left} слов." : "Лимит на сегодня набран.");
-        if (!r.Allowed && book != null && !sending) status.Text = r.Note;
+        if (View == books)
+        {
+            books.Books = r?.Books ?? new();
+            books.Allowed = r != null && r.Allowed;
+            books.Note = r?.Note ?? "Нет связи со службой. Подожди немного.";
+        }
+        page.Note = DateTime.UtcNow < noticeUntil ? notice : problem.Length > 0 ? problem : sending ? "Проверяю страницу…" : Listening(r);
+        page.NextEnabled = ReadEnough;
+        page.Progress = pageWords.Count == 0 ? 0 : (float)matchedCount / pageWords.Count;
+        var key = string.Join('|', View.GetType().Name, agent.Evening, page.Note, page.NextEnabled, page.Progress, rest.Left, books.Allowed, books.Note, string.Join(',', books.Books.Select(b => b.Id + b.Next)));
+        if (key == shown) return;
+        shown = key;
+        Invalidate();
     }
 
-    void OnMessage(string text) => message.Text = text;
+    string Listening(ReadingStatus r)
+    {
+        if (r == null) return "Нет связи со службой. Подожди немного.";
+        if (!r.Allowed) return r.Note;
+        if (matchedCount == pageWords.Count) return "Вся страница прочитана";
+        if (r.TodayMinutes >= r.CapMinutes) return "Слушаю. Минут уже максимум, но место в книге сохранится";
+        int need = r.WordsPerUnit - r.Bank - matchedCount;
+        return need > 0 ? $"Слушаю. До +{r.MinutesPerUnit} минут: {need} {Ru.Plural(need, "слово", "слова", "слов")}" : $"Слушаю. +{r.MinutesPerUnit} минут уже есть, дочитай страницу";
+    }
+
+    protected override bool AnimateView()
+    {
+        if (View != page) return false;
+        if (page.Animating) { page.Animate(); return true; }
+        return settle-- > 0; // куда прокручивать, выясняется при рисовании, ждём его
+    }
 
     // ---------- выбор книги ----------
 
@@ -143,116 +105,104 @@ public class ReadingForm : Form
     {
         StopListening();
         book = null;
-        header.Text = "📖 Выбери книгу";
-        page.Visible = false;
-        books.Visible = true;
-        next.Visible = skip.Visible = bar.Visible = level.Visible = false;
-        books.Controls.Clear();
-        var r = R;
+        View = books;
         RefreshInfo();
-        if (r == null || r.Books.Count == 0)
-        {
-            status.Text = "Книг пока нет. Попроси родителя отправить книгу в Telegram-бот.";
-            return;
-        }
-        status.Text = r.Allowed ? "" : r.Note;
-        foreach (var b in r.Books)
-        {
-            bool finished = b.Next >= b.Pages;
-            var btn = new Button
-            {
-                Text = $"{b.Title}    ·    {(finished ? "прочитана ✓" : $"стр. {b.Next + 1} из {b.Pages}")}",
-                Font = new Font("Segoe UI", 16), FlatStyle = FlatStyle.Flat, TextAlign = ContentAlignment.MiddleLeft,
-                BackColor = Color.FromArgb(40, 46, 64), ForeColor = finished ? Muted : Fg, Cursor = Cursors.Hand,
-                Width = books.Width - 30, Height = 64, Margin = new Padding(0, 0, 0, 10), Enabled = !finished && r.Allowed,
-            };
-            btn.FlatAppearance.BorderSize = 0;
-            var info = b;
-            btn.Click += async (_, _) => await OpenBook(info);
-            books.Controls.Add(btn);
-        }
     }
 
     async Task OpenBook(BookInfo info)
     {
         try { book = Book.Load(info.Id); }
-        catch (Exception e) { status.Text = "Не удалось открыть книгу: " + e.Message; return; }
+        catch (Exception e) { Log.Write("book open: " + e.Message); book = null; return; }
         pageIndex = Math.Min(info.Next, book.Pages.Count - 1);
-        books.Visible = false;
-        page.Visible = true;
-        next.Visible = bar.Visible = level.Visible = true;
-        skip.Visible = false; // пропуск страниц убран: так можно было пролистать всю книгу
+        View = page;
         ShowPage();
-        if (listener == null)
+        if (listener != null) return;
+        problem = "Включаю микрофон…";
+        RefreshInfo();
+        try
         {
-            status.Text = "Включаю микрофон…";
-            try
-            {
-                listener = await SpeechListener.Start(SynchronizationContext.Current!);
-                listener.Heard += OnHeard;
-                listener.Level += v => levelFill.SetBounds(0, (int)(40 * (1 - Math.Min(1, v * 3))), 24, 40);
-                listener.Pause += OnPause;
-                status.Text = "🎤 Читай вслух. Слова, которые я услышал, станут зелёными.";
-            }
-            catch (Exception e)
-            {
-                Log.Write("speech start: " + e);
-                status.Text = "Не получилось включить распознавание речи: " + e.Message;
-            }
+            var l = await SpeechListener.Start(SynchronizationContext.Current!);
+            if (IsDisposed || book == null) { l.Dispose(); return; } // успели закрыть, пока загружалось распознавание
+            listener = l;
+            listener.Heard += OnHeard;
+            listener.Level += v => { page.Level = v; if (View == page) InvalidateView(page.MicArea); };
+            listener.Pause += OnPause;
+            problem = "";
+            Tell("Читай вслух: услышанные слова поменяют цвет");
         }
+        catch (Exception e)
+        {
+            Log.Write("speech start: " + e);
+            problem = e.Message.Contains("икрофон") ? e.Message : "Не получилось включить распознавание речи. Закрой чтение и открой снова.";
+        }
+        RefreshInfo();
     }
 
     void ShowPage()
     {
-        header.Text = $"📖 {agent.Reading?.Books.FirstOrDefault(b => b.Id == book.Id)?.Title} — стр. {pageIndex + 1} из {book.Pages.Count}";
+        page.Title = $"{agent.Reading?.Books.FirstOrDefault(b => b.Id == book.Id)?.Title}, страница {pageIndex + 1} из {book.Pages.Count}";
         page.Text = book.Pages[pageIndex];
-        page.SelectAll();
-        page.SelectionColor = Fg;
-        page.Select(0, 0);
-        pageWords = Words.WithPos(page.Text);
-        matched = new bool[pageWords.Count];
+        page.Words = pageWords = Words.WithPos(page.Text);
+        page.Matched = matched = new bool[pageWords.Count];
+        page.Reset();
         matchedCount = 0;
-        pageStartedUtc = DateTime.UtcNow;
         sending = false;
         listener?.Restart();
-        UpdateProgress();
+        RefreshInfo();
+        Invalidate();
+    }
+
+    // ---------- перерыв для глаз ----------
+
+    /// После засчитанной страницы, если с прошлого перерыва прошло достаточно времени.
+    void MaybeRest()
+    {
+        int every = agent.Status.BreakEveryMinutes;
+        if (every <= 0 || (DateTime.UtcNow - lastRest).TotalMinutes < every) return;
+        rest.Left = BreakView.Seconds;
+        restUntil = DateTime.UtcNow.AddSeconds(BreakView.Seconds);
+        agent.BreakStarted();
+        View = rest;
+    }
+
+    void TickRest()
+    {
+        if (View == rest) rest.Left = Math.Max(0, (int)Math.Ceiling((restUntil - DateTime.UtcNow).TotalSeconds));
+    }
+
+    void EndRest()
+    {
+        lastRest = DateTime.UtcNow;
+        if (book == null) { ShowBooks(); return; }
+        View = page;
+        listener?.Restart(); // что говорили во время перерыва, к странице не относится
+        RefreshInfo();
     }
 
     // ---------- распознавание ----------
 
     void OnHeard(List<RecWord> finals, string partial)
     {
-        if (book == null || sending) return;
+        if (book == null || sending || View != page) return;
         var heard = finals.Select(f => Words.Norm(f.W)).Concat(Words.Of(partial)).ToList();
         var m = Words.Match(pageWords.Select(p => p.word).ToList(), heard);
-        page.SuspendLayout();
-        for (int i = 0; i < m.Length; i++)
-        {
-            if (m[i] == matched[i]) continue;
-            page.Select(pageWords[i].start, pageWords[i].length);
-            page.SelectionColor = m[i] ? Done : Fg;
-        }
-        page.Select(0, 0);
-        page.ResumeLayout();
-        matched = m;
+        bool changed = !m.SequenceEqual(matched);
+        page.Matched = matched = m;
         matchedCount = m.Count(v => v);
-        UpdateProgress();
+        RefreshInfo();
+        if (!changed) return;
+        Invalidate();
+        settle = 5;
+        StartAnimation(); // плавно прокручиваем к месту, где читают
     }
 
     void OnPause()
     {
-        if (book == null || sending || pageWords.Count == 0) return;
+        if (book == null || sending || View != page || pageWords.Count == 0) return;
         double pct = 100.0 * matchedCount / pageWords.Count;
         // Дочитал до конца страницы и сделал паузу — переходим сами.
         bool tail = matched.Skip(Math.Max(0, matched.Length - 6)).Any(v => v);
         if (pct >= 90 || (pct >= (R?.MatchPercent ?? 60) && tail)) Submit();
-    }
-
-    void UpdateProgress()
-    {
-        double pct = pageWords.Count == 0 ? 0 : (double)matchedCount / pageWords.Count;
-        barFill.Width = (int)(bar.Width * pct);
-        next.Enabled = ReadEnough;
     }
 
     /// Прочитано достаточно слов, чтобы страницу можно было засчитать.
@@ -263,16 +213,15 @@ public class ReadingForm : Form
         if (book == null || sending || listener == null) return;
         sending = true;
         sentUtc = DateTime.UtcNow;
-        next.Enabled = skip.Enabled = false;
         var words = listener.Finish();
         if (!agent.SendReading(new InboxRequest { Kind = "read", Book = book.Id, Page = pageIndex, Words = words }))
         {
-            status.Text = "Не удалось отправить страницу на проверку.";
             sending = false;
-            skip.Enabled = true;
+            Tell("Не удалось отправить страницу на проверку. Нажми «Готово, дальше» ещё раз.");
             return;
         }
-        status.Text = "Проверяю страницу…";
+        noticeUntil = DateTime.MinValue;
+        RefreshInfo();
     }
 
     /// Ответ службы: засчитана страница или нет.
@@ -280,30 +229,17 @@ public class ReadingForm : Form
     {
         if (book == null || !sending || e.Book != book.Id || e.Page != pageIndex) return;
         sending = false;
-        skip.Enabled = true;
-        message.Text = e.Text;
-        if (e.Ok == true) NextPage();
-        else
-        {
-            ShowPage();
-            status.Text = "Попробуй эту страницу ещё раз.";
-        }
+        if (e.Ok == true) { NextPage(); MaybeRest(); }
+        else ShowPage();
+        Tell(e.Text, 12);
     }
 
     void CheckTimeout()
     {
         if (!sending || (DateTime.UtcNow - sentUtc).TotalSeconds < 20) return;
         sending = false;
-        skip.Enabled = true;
         ShowPage();
-        status.Text = "Служба SafeKids не ответила. Прочитай страницу ещё раз.";
-    }
-
-    void Skip()
-    {
-        if (book == null || sending) return;
-        agent.SendReading(new InboxRequest { Kind = "skip", Book = book.Id, Page = pageIndex });
-        NextPage();
+        Tell("Служба не ответила. Прочитай страницу ещё раз.", 12);
     }
 
     void NextPage()
@@ -312,13 +248,11 @@ public class ReadingForm : Form
         int to = Math.Max(pageIndex + 1, R?.Books.FirstOrDefault(b => b.Id == book.Id)?.Next ?? 0);
         if (to >= book.Pages.Count)
         {
-            message.Text = "🎉 Книга закончилась! Выбери другую.";
             ShowBooks();
             return;
         }
         pageIndex = to;
         ShowPage();
-        status.Text = "🎤 Читай дальше.";
     }
 
     void StopListening()
@@ -329,23 +263,9 @@ public class ReadingForm : Form
 
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
-        closing = true;
         timer.Stop();
-        agent.Message -= OnMessage;
         agent.ReadingAnswer -= OnAnswer;
         StopListening();
         base.OnFormClosed(e);
     }
-
-    protected override CreateParams CreateParams
-    {
-        get
-        {
-            var cp = base.CreateParams;
-            cp.ExStyle |= 0x80; // не показывать в Alt+Tab
-            return cp;
-        }
-    }
-
-    public bool IsClosing => closing;
 }

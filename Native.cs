@@ -58,6 +58,25 @@ public static class Sys
 {
     const string PolicyKey = @"Software\Microsoft\Windows\CurrentVersion\Policies\System";
 
+    [DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
+
+    /// Windows прямо сейчас выключается или перезагружается.
+    public static bool ShuttingDown => GetSystemMetrics(0x2000 /*SM_SHUTTINGDOWN*/) != 0;
+
+    /// Журнал программы ребёнка в его профиле Windows.
+    public static string ChildLog(string user)
+    {
+        var profile = @"C:\Users\" + user;
+        try
+        {
+            var sid = new System.Security.Principal.NTAccount(user).Translate(typeof(System.Security.Principal.SecurityIdentifier)).Value;
+            using var k = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\" + sid);
+            if (k?.GetValue("ProfileImagePath") is string path && path.Length > 0) profile = path;
+        }
+        catch (Exception e) { Log.Write("profile: " + e.Message); }
+        return Path.Combine(profile, "AppData", "Local", "SafeKids", "log.txt");
+    }
+
     /// Отключает Диспетчер задач для текущего пользователя, пока экран заблокирован.
     public static void SetTaskManagerDisabled(bool disabled)
     {
@@ -88,7 +107,7 @@ public static class Sys
         catch { }
     }
 
-    public static (int code, string output) Run(string file, string args)
+    public static (int code, string output) Run(string file, string args, bool quiet = false)
     {
         var psi = new ProcessStartInfo(file, args)
         {
@@ -98,7 +117,7 @@ public static class Sys
         using var p = Process.Start(psi)!;
         var output = p.StandardOutput.ReadToEnd() + p.StandardError.ReadToEnd();
         p.WaitForExit();
-        Log.Write($"run {file} {args} -> {p.ExitCode} {output.Trim()}");
+        if (!quiet) Log.Write($"run {file} {args} -> {p.ExitCode} {output.Trim()}");
         return (p.ExitCode, output);
     }
 }

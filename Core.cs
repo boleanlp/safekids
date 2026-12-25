@@ -3,6 +3,13 @@ using System.Text.Json;
 
 namespace SafeKids;
 
+public static class App
+{
+    /// Название для людей: окна, сообщения бота. Внутренние имена (папки, exe, задачи, репозиторий) остались
+    /// прежними, «SafeKids»: иначе обновление с 0.5.1 на компьютере ребёнка не нашло бы настройки и само себя.
+    public const string Title = "Kids Time Control";
+}
+
 public class AppConfig
 {
     public string BotToken { get; set; } = "";
@@ -30,6 +37,16 @@ public class AppConfig
     public int ReadMatchPercent { get; set; } = 60;
     /// До скольких можно читать за время.
     public string ReadUntil { get; set; } = "22:00";
+
+    /// Сколько раз в день ребёнок может отправить родителю просьбу о времени.
+    public int AsksPerDay { get; set; } = 3;
+
+    // Забота о глазах
+    /// Через сколько минут напоминать о перерыве (0 = не напоминать).
+    public int BreakEveryMinutes { get; set; } = 20;
+    /// Тёплый свет вечером и ночью.
+    public bool NightLight { get; set; } = true;
+    public string NightFrom { get; set; } = "19:00";
 }
 
 /// То, что служба сообщает программе ребёнка (папка public, доступна только для чтения).
@@ -52,6 +69,16 @@ public class AgentStatus
     public bool Session { get; set; }
     /// Можно ли сейчас нажать «Начать».
     public bool CanStart { get; set; }
+    /// Сколько минут всего доступно сегодня (для солнца на главном экране).
+    public int TotalMinutes { get; set; }
+    /// До скольких сейчас можно по разрешённым часам ("" — сейчас закрыто).
+    public string HoursUntilText { get; set; } = "";
+    public int AsksLeft { get; set; }
+    public int AsksPerDay { get; set; }
+    public int BreakEveryMinutes { get; set; }
+    public bool NightLight { get; set; }
+    /// Начало тёплого света, минуты от полуночи.
+    public int NightFromMinutes { get; set; }
 }
 
 public class AgentEvent
@@ -100,6 +127,43 @@ public class AppState
     public int ReadPagesToday { get; set; }
     /// Книга → следующая непрочитанная страница.
     public Dictionary<string, int> BookProgress { get; set; } = new();
+    // просьбы о времени за день
+    public int AsksToday { get; set; }
+    public int AsksGranted { get; set; }
+    /// Минуты, открытые вне расписания (подарком или PIN) за день.
+    public int GrantMinutes { get; set; }
+    /// Понедельник недели, за которую уже отправлен отчёт.
+    public string WeekReport { get; set; } = "";
+}
+
+/// Итог одного дня для недельного отчёта.
+public class DayStat
+{
+    public string Day { get; set; } = "";
+    public int Spent { get; set; }
+    public int Total { get; set; }
+    public int ReadMinutes { get; set; }
+    public int ReadPages { get; set; }
+    public int ReadWords { get; set; }
+    public int Gift { get; set; }
+    public int Grant { get; set; }
+    public int Asks { get; set; }
+    public int AsksGranted { get; set; }
+}
+
+/// Когда служба последний раз была на связи с Telegram.
+public class SeenInfo
+{
+    public DateTime LastUtc { get; set; }
+    /// Компьютер выключался обычным образом, родитель об этом уже знает.
+    public bool Shutdown { get; set; }
+}
+
+/// Место в книге: отдельная копия на случай, если state.json пропадёт.
+public class ProgressMark
+{
+    public string Title { get; set; } = "";
+    public int Next { get; set; }
 }
 
 public static class Paths
@@ -109,6 +173,11 @@ public static class Paths
     public static string PrivateDir => Path.Combine(DataDir, "private");
     public static string ConfigFile => Path.Combine(PrivateDir, "config.json");
     public static string StateFile => Path.Combine(PrivateDir, "state.json");
+    public static string HistoryFile => Path.Combine(PrivateDir, "history.json");
+    public static string ProgressFile => Path.Combine(PrivateDir, "progress.json");
+    public static string SeenFile => Path.Combine(PrivateDir, "seen.json");
+    /// Есть, пока служба работает. Остался после её запуска = прошлый раз она упала.
+    public static string RunningFile => Path.Combine(PrivateDir, "running");
     /// Старое место (до 0.3): папка была открыта на запись всем пользователям.
     public static string OldConfigFile => Path.Combine(DataDir, "config.json");
     public static string OldStateFile => Path.Combine(DataDir, "state.json");
@@ -121,6 +190,8 @@ public static class Paths
     public static string PairingFile => Path.Combine(DataDir, "pairing");
     public static string StopFile => Path.Combine(DataDir, "stop");
     public static string LogFile => Path.Combine(DataDir, "log.txt");
+    /// Предыдущая часть журнала.
+    public static string OldLogFile(string log) => Path.ChangeExtension(log, ".old.txt");
     public static string InstallDir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "SafeKids");
     public static string InstalledExe => Path.Combine(InstallDir, "SafeKids.exe");
 }
@@ -136,6 +207,15 @@ public static class Store
     /// Копия последнего удачно сохранённого файла.
     static string Backup(string path) => path + ".bak";
 
+    public enum LoadResult { Ok, Missing, Restored, Lost }
+
+    /// Чем закончилось последнее чтение каждого файла (чтобы сообщить родителю о потере данных).
+    public static readonly Dictionary<string, LoadResult> Results = new();
+
+    static T Done<T>(string path, LoadResult r, T value) { lock (Results) Results[path] = r; return value; }
+
+    public static LoadResult ResultOf(string path) { lock (Results) return Results.TryGetValue(path, out var r) ? r : LoadResult.Missing; }
+
     /// Читает файл. Если он повреждён (например, компьютер выключили из розетки) — берёт резервную копию,
     /// чтобы не потерять место в книгах, потраченное время и настройки.
     public static T Load<T>(string path) where T : new()
@@ -144,16 +224,16 @@ public static class Store
         if (exists && TryRead(path, out T main))
         {
             if (!File.Exists(Backup(path))) WriteBackup(path, JsonSerializer.Serialize(main, Opt));
-            return main;
+            return Done(path, LoadResult.Ok, main);
         }
         if (File.Exists(Backup(path)) && TryRead(Backup(path), out T copy))
         {
             Log.Write("restored from backup: " + path);
             try { WriteDurable(path, JsonSerializer.Serialize(copy, Opt)); } catch (Exception e) { Log.Write("repair " + path + ": " + e.Message); }
-            return copy;
+            return Done(path, LoadResult.Restored, copy);
         }
         if (exists) Log.Write("data lost, starting empty: " + path);
-        return new T();
+        return Done(path, exists ? LoadResult.Lost : LoadResult.Missing, new T());
     }
 
     static bool TryRead<T>(string path, out T value)
@@ -237,7 +317,7 @@ public static class Log
 {
     static readonly object L = new();
     static bool local;
-    static string LocalLog => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SafeKids", "log.txt");
+    public static string LocalLog => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SafeKids", "log.txt");
 
     public static void Write(string m)
     {
@@ -260,7 +340,7 @@ public static class Log
     static void Append(string f, string m)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(f)!);
-        if (File.Exists(f) && new FileInfo(f).Length > 1_000_000) File.Delete(f);
+        if (File.Exists(f) && new FileInfo(f).Length > 1_000_000) File.Move(f, Paths.OldLogFile(f), true);
         File.AppendAllText(f, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} [{Environment.UserName}] {m}\r\n");
     }
 }

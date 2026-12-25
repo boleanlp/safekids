@@ -7,7 +7,11 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>SafeKids</RootNamespace>
     <AssemblyName>SafeKids</AssemblyName>
-    <Version>0.5.2</Version>
+    <Version>0.6.0</Version>
+    <AssemblyTitle>Kids Time Control</AssemblyTitle>
+    <Product>Kids Time Control</Product>
+    <Description>Kids Time Control</Description>
+    <ApplicationIcon>app.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <SelfContained>true</SelfContained>
@@ -26,6 +30,10 @@
     <InvariantGlobalization>false</InvariantGlobalization>
   </PropertyGroup>
   <ItemGroup>
+    <!-- Проверки собираются отдельно: см. tests/core -->
+    <Compile Remove="tests/**" />
+  </ItemGroup>
+  <ItemGroup>
     <TrimmerRootAssembly Include="SafeKids" />
     <TrimmerRootAssembly Include="System.Windows.Forms" />
     <TrimmerRootAssembly Include="System.Windows.Forms.Primitives" />
@@ -38,6 +46,8 @@
     <TrimmerRootAssembly Include="System.Text.Json" />
   </ItemGroup>
   <ItemGroup>
+    <EmbeddedResource Include="app.ico" LogicalName="app.ico" />
+    <EmbeddedResource Include="fonts\*.ttf" LogicalName="font.%(Filename)" />
     <FrameworkReference Include="Microsoft.WindowsDesktop.App.WindowsForms" />
     <Using Include="System.Windows.Forms" />
     <Using Include="System.Drawing" />

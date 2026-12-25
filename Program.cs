@@ -8,7 +8,8 @@ static class Program
     [STAThread]
     static void Main(string[] args)
     {
-        Application.SetHighDpiMode(HighDpiMode.DpiUnawareGdiScaled);
+        // Экран ребёнка рисуется сам и масштабируется под монитор; окна настроек — обычные, их растягивает Windows.
+        Application.SetHighDpiMode(args.Contains("--agent") ? HighDpiMode.SystemAware : HighDpiMode.DpiUnawareGdiScaled);
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
         Application.ThreadException += (_, e) => Log.Write("ui error: " + e.Exception);
@@ -32,6 +33,13 @@ static class Program
             return;
         }
 
+        // Проверка обновления из файла (только от администратора).
+        if (args.Contains("--install-file"))
+        {
+            if (Installer.IsAdmin()) Updater.InstallFile(args.SkipWhile(a => a != "--install-file").Skip(1).FirstOrDefault() ?? "");
+            return;
+        }
+
         // Настройка и удаление — только от администратора (родителя).
         if (!Installer.IsAdmin())
         {
@@ -41,7 +49,7 @@ static class Program
             }
             catch (Win32Exception)
             {
-                MessageBox.Show("Для настройки SafeKids нужен пароль администратора (родителя).", "SafeKids");
+                MessageBox.Show("Для настройки Kids Time Control нужен пароль администратора (родителя).", App.Title);
             }
             return;
         }
@@ -53,9 +61,9 @@ static class Program
         // Даже администратор (или ребёнок, узнавший пароль Windows) должен знать PIN родителя.
         if (args.Contains("--uninstall"))
         {
-            if (!PinPrompt.Ask("удалить SafeKids")) return;
+            if (!PinPrompt.Ask("удалить Kids Time Control")) return;
             Installer.Uninstall();
-            MessageBox.Show("SafeKids удалён.", "SafeKids");
+            MessageBox.Show("Kids Time Control удалён.", App.Title);
             return;
         }
 

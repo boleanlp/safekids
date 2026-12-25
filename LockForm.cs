@@ -1,168 +1,125 @@
 namespace SafeKids;
 
-/// Полноэкранное окно блокировки. На главном мониторе — кнопки, на остальных — просто тёмный экран.
-public class LockForm : Form
+/// Полноэкранное окно блокировки. На главном мониторе — кнопки, на остальных — только пейзаж.
+public class LockForm : CanvasForm
 {
     readonly AgentContext agent;
     readonly bool main;
+    readonly HomeView home;
+    readonly PinView pin;
+    readonly SceneView scene = new();
+    string typed = "";
+    DateTime pinTouched;
+    string shown = "";
     bool allowClose;
 
-    readonly Label clock = new(), title = new(), info = new(), status = new(), pinError = new();
-    readonly Panel box = new(), pinPanel = new();
-    readonly TextBox pinBox = new();
-    readonly LinkLabel parentLink = new();
-    readonly List<Button> requestButtons = new();
-    readonly Button readButton = new(), startButton = new();
-    readonly Label readNote = new();
-
-    static readonly Color Bg = Color.FromArgb(24, 28, 40);
-    static readonly Color Fg = Color.FromArgb(235, 238, 245);
-    static readonly Color Muted = Color.FromArgb(150, 160, 180);
-    static readonly Color Accent = Color.FromArgb(76, 130, 255);
-
-    public LockForm(AgentContext agent, Screen screen, bool main)
+    public LockForm(AgentContext agent, Screen screen, bool main) : base(screen.Bounds)
     {
         this.agent = agent;
         this.main = main;
-        FormBorderStyle = FormBorderStyle.None;
-        StartPosition = FormStartPosition.Manual;
-        Bounds = screen.Bounds;
-        TopMost = true;
-        ShowInTaskbar = false;
-        BackColor = Bg;
-        ForeColor = Fg;
-        KeyPreview = true;
-        Text = "SafeKids";
-        if (main) BuildUi();
-        Resize += (_, _) => CenterBox();
-    }
-
-    void BuildUi()
-    {
-        box.Size = new Size(760, 720);
-        box.BackColor = Bg;
-        Controls.Add(box);
-        int y = 0;
-        Label L(Label l, string text, float size, Color color, int h, FontStyle style = FontStyle.Regular)
+        home = new HomeView
         {
-            l.Text = text; l.Font = new Font("Segoe UI", size, style); l.ForeColor = color;
-            l.AutoSize = false; l.TextAlign = ContentAlignment.MiddleCenter;
-            l.SetBounds(0, y, box.Width, h); box.Controls.Add(l); y += h; return l;
-        }
-        L(clock, "", 54, Fg, 100, FontStyle.Bold);
-        L(title, "🔒 Компьютер заблокирован", 26, Fg, 60);
-        L(info, "", 15, Muted, 40);
-        y += 10;
-        startButton.Text = "▶ Начать";
-        startButton.Font = new Font("Segoe UI", 18, FontStyle.Bold);
-        startButton.FlatStyle = FlatStyle.Flat;
-        startButton.BackColor = Color.FromArgb(46, 160, 90);
-        startButton.ForeColor = Color.White;
-        startButton.Cursor = Cursors.Hand;
-        startButton.FlatAppearance.BorderSize = 0;
-        startButton.SetBounds((box.Width - 400) / 2, y, 400, 64);
-        startButton.Click += (_, _) => agent.Start();
-        box.Controls.Add(startButton);
-        y += 80;
-
-        var ask = L(new Label(), "Попросить у родителя ещё времени:", 13, Muted, 34);
-        int bw = 200, gap = 20, x = (box.Width - (bw * 3 + gap * 2)) / 2;
-        foreach (var (label, min) in new[] { ("15 минут", 15), ("30 минут", 30), ("1 час", 60) })
-        {
-            var b = new Button
-            {
-                Text = label, Font = new Font("Segoe UI", 14), FlatStyle = FlatStyle.Flat,
-                BackColor = Accent, ForeColor = Color.White, Cursor = Cursors.Hand
-            };
-            b.FlatAppearance.BorderSize = 0;
-            b.SetBounds(x, y, bw, 54);
-            int m = min;
-            b.Click += async (_, _) => await agent.RequestTime(m);
-            box.Controls.Add(b);
-            requestButtons.Add(b);
-            x += bw + gap;
-        }
-        y += 70;
-        readButton.Text = "📖 Почитать вслух и заработать время";
-        readButton.Font = new Font("Segoe UI", 14);
-        readButton.FlatStyle = FlatStyle.Flat;
-        readButton.BackColor = Color.FromArgb(46, 140, 90);
-        readButton.ForeColor = Color.White;
-        readButton.Cursor = Cursors.Hand;
-        readButton.FlatAppearance.BorderSize = 0;
-        readButton.SetBounds((box.Width - 640) / 2, y, 640, 54);
-        readButton.Click += (_, _) => agent.OpenReading();
-        box.Controls.Add(readButton);
-        y += 58;
-        L(readNote, "", 11, Muted, 28);
-        y += 4;
-        L(status, "", 13, Color.FromArgb(255, 210, 120), 60);
-        y += 20;
-
-        parentLink.Text = "Я родитель (ввести PIN)";
-        parentLink.Font = new Font("Segoe UI", 11);
-        parentLink.LinkColor = Muted; parentLink.ActiveLinkColor = Fg;
-        parentLink.AutoSize = false; parentLink.TextAlign = ContentAlignment.MiddleCenter;
-        parentLink.SetBounds(0, y, box.Width, 30);
-        parentLink.Click += (_, _) => { pinPanel.Visible = true; parentLink.Visible = false; pinBox.Focus(); };
-        box.Controls.Add(parentLink);
-
-        pinPanel.SetBounds(0, y, box.Width, 110);
-        pinPanel.Visible = false;
-        box.Controls.Add(pinPanel);
-        pinBox.Font = new Font("Segoe UI", 16);
-        pinBox.UseSystemPasswordChar = true;
-        pinBox.MaxLength = 12;
-        pinBox.SetBounds(box.Width / 2 - 170, 0, 200, 40);
-        pinBox.KeyDown += (_, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; SubmitPin(); } };
-        pinPanel.Controls.Add(pinBox);
-        var ok = new Button { Text = "Открыть", Font = new Font("Segoe UI", 12), FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(60, 66, 85), ForeColor = Fg };
-        ok.SetBounds(box.Width / 2 + 40, 0, 130, 40);
-        ok.Click += (_, _) => SubmitPin();
-        pinPanel.Controls.Add(ok);
-        pinError.Font = new Font("Segoe UI", 11); pinError.ForeColor = Color.FromArgb(255, 120, 120);
-        pinError.AutoSize = false; pinError.TextAlign = ContentAlignment.MiddleCenter;
-        pinError.SetBounds(0, 50, box.Width, 30);
-        pinPanel.Controls.Add(pinError);
-
-        CenterBox();
+            Start = agent.Start,
+            Read = agent.OpenReading,
+            ToggleEvening = agent.ToggleEvening,
+            ToggleAsk = () => { home.AskOpen = !home.AskOpen; Refresh_(); },
+            Ask = m => _ = agent.RequestTime(m),
+            Parent = OpenPin,
+        };
+        pin = new PinView { Key = Type, Delete = Erase, Back = ClosePin, Submit = SubmitPin };
+        View = main ? home : scene;
         Refresh_();
     }
 
-    void SubmitPin()
+    // ---------- PIN ----------
+
+    void OpenPin()
     {
-        var err = agent.TryPin(pinBox.Text);
-        pinBox.Text = "";
-        if (err != null) pinError.Text = err;
+        typed = "";
+        agent.StatusMessage = "";
+        pinTouched = DateTime.UtcNow;
+        View = pin;
+        Refresh_();
     }
 
-    void CenterBox()
+    void ClosePin() { typed = ""; agent.StatusMessage = ""; View = home; Refresh_(); }
+
+    void Type(char c) { if (typed.Length < 12) typed += c; agent.StatusMessage = ""; pinTouched = DateTime.UtcNow; Refresh_(); }
+
+    void Erase() { if (typed.Length > 0) typed = typed[..^1]; pinTouched = DateTime.UtcNow; Refresh_(); }
+
+    void SubmitPin()
     {
-        if (!main) return;
-        box.Left = Math.Max(0, (ClientSize.Width - box.Width) / 2);
-        box.Top = Math.Max(0, (ClientSize.Height - box.Height) / 2);
+        if (typed.Length < 4) return;
+        var p = typed;
+        typed = "";
+        agent.TryPin(p);
+        Refresh_();
     }
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        base.OnKeyDown(e);
+        if (!main || View != pin) return;
+        if (e.KeyCode is >= Keys.D0 and <= Keys.D9 && !e.Shift) Type((char)('0' + (e.KeyCode - Keys.D0)));
+        else if (e.KeyCode is >= Keys.NumPad0 and <= Keys.NumPad9) Type((char)('0' + (e.KeyCode - Keys.NumPad0)));
+        else if (e.KeyCode == Keys.Back) Erase();
+        else if (e.KeyCode == Keys.Enter) SubmitPin();
+        else if (e.KeyCode == Keys.Escape) ClosePin();
+        else return;
+        e.SuppressKeyPress = true;
+    }
+
+    // ---------- обновление раз в секунду ----------
 
     public void Refresh_()
     {
-        if (!main) return;
-        clock.Text = DateTime.Now.ToString("HH:mm");
-        info.Text = agent.LockedInfo();
-        startButton.Visible = agent.CanStart;
-        startButton.Text = $"▶ Начать (осталось {agent.LeftMinutes} мин)";
-        title.Text = agent.CanStart ? "⏸ Пауза" : "🔒 Компьютер заблокирован";
-        status.Text = agent.StatusMessage;
-        foreach (var b in requestButtons) b.Enabled = agent.HasBot;
+        var s = agent.Status;
+        View.Evening = agent.Evening;
+        if (!main)
+        {
+            scene.Left = s.TotalMinutes > 0 ? (float)agent.LeftMinutes / s.TotalMinutes : 0;
+            Update($"{agent.Evening}{scene.Left:0.00}");
+            return;
+        }
+        if (View == pin && (DateTime.UtcNow - pinTouched).TotalSeconds > 60) { ClosePin(); return; }
+        pin.Length = typed.Length;
+        pin.Message = agent.StatusMessage;
         var r = agent.Reading;
-        readButton.Visible = readNote.Visible = r != null && r.Enabled;
+        home.Clock = DateTime.Now.ToString("HH:mm");
+        home.CanStart = agent.CanStart;
+        home.HasBot = agent.HasBot;
+        home.LeftMinutes = agent.LeftMinutes;
+        home.TotalMinutes = s.TotalMinutes;
+        home.UntilText = s.HoursUntilText;
+        home.Info = agent.LockedInfo();
+        home.AsksLeft = s.AsksLeft;
+        home.AsksPerDay = s.AsksPerDay;
+        home.AskWait = agent.AskWaiting;
+        if (!home.HasBot || home.AsksPerDay == 0) home.AskOpen = false;
+        home.Message = agent.StatusMessage;
+        home.AskNote = agent.StatusMessage.Length > 0 ? agent.StatusMessage
+            : s.AsksLeft > 0 ? "Родитель получит сообщение и ответит"
+            : $"На сегодня это всё. Завтра снова будет {s.AsksPerDay} {Ru.Plural(s.AsksPerDay, "раз", "раза", "раз")}";
+        home.ReadOn = r != null && r.Enabled;
         if (r != null)
         {
-            readButton.Enabled = r.Allowed;
-            readNote.Text = !r.Allowed ? r.Note
-                : $"Каждые {r.WordsPerUnit} прочитанных слов — {r.MinutesPerUnit} минут. Сегодня заработано {r.TodayMinutes} из {r.CapMinutes}.";
+            home.ReadAllowed = r.Allowed;
+            home.ReadNote = r.Note;
+            home.ReadCapReached = r.TodayMinutes >= r.CapMinutes;
+            home.WordsPerUnit = r.WordsPerUnit;
+            home.MinutesPerUnit = r.MinutesPerUnit;
         }
-        if (!agent.HasBot && string.IsNullOrEmpty(agent.StatusMessage))
-            status.Text = "Telegram-бот не настроен — открыть может только родитель по PIN.";
+        Update(string.Join('|', View == pin, typed.Length, agent.Evening, home.Clock, home.CanStart, home.HasBot, home.LeftMinutes, home.TotalMinutes, home.UntilText,
+            home.Info, home.AsksLeft, home.AsksPerDay, home.AskWait, home.AskOpen, home.Message, home.ReadOn, home.ReadAllowed, home.ReadNote, home.ReadCapReached, home.WordsPerUnit, home.MinutesPerUnit));
+    }
+
+    /// Перерисовываем, только если что-то изменилось.
+    void Update(string key)
+    {
+        if (key == shown) return;
+        shown = key;
+        Invalidate();
     }
 
     public void ForceClose() { allowClose = true; Close(); }
@@ -172,58 +129,31 @@ public class LockForm : Form
         if (!allowClose && e.CloseReason != CloseReason.WindowsShutDown) e.Cancel = true;
         base.OnFormClosing(e);
     }
-
-    protected override CreateParams CreateParams
-    {
-        get
-        {
-            var cp = base.CreateParams;
-            cp.ExStyle |= 0x80; // WS_EX_TOOLWINDOW: не показывать в Alt+Tab
-            return cp;
-        }
-    }
 }
 
-/// Маленькое уведомление в правом нижнем углу (когда компьютер открыт).
-public class ToastForm : Form
+/// Перерыв для глаз поверх рабочего стола.
+public class BreakForm : CanvasForm
 {
-    public ToastForm(AgentContext agent, string text, bool withRequest)
-    {
-        FormBorderStyle = FormBorderStyle.None;
-        StartPosition = FormStartPosition.Manual;
-        TopMost = true;
-        ShowInTaskbar = false;
-        BackColor = Color.FromArgb(24, 28, 40);
-        ForeColor = Color.White;
-        Size = new Size(380, withRequest ? 150 : 100);
-        var wa = Screen.PrimaryScreen!.WorkingArea;
-        Location = new Point(wa.Right - Width - 16, wa.Bottom - Height - 16);
+    readonly BreakView view = new();
+    readonly System.Windows.Forms.Timer timer = new() { Interval = 200 };
+    readonly DateTime until = DateTime.UtcNow.AddSeconds(BreakView.Seconds);
 
-        var lbl = new Label { Text = "SafeKids\n" + text, Font = new Font("Segoe UI", 11), AutoSize = false, ForeColor = Color.White };
-        lbl.SetBounds(16, 12, Width - 50, 70);
-        Controls.Add(lbl);
-        var close = new Label { Text = "✕", Font = new Font("Segoe UI", 11), ForeColor = Color.Gray, Cursor = Cursors.Hand, AutoSize = true };
-        close.Location = new Point(Width - 28, 8);
-        close.Click += (_, _) => Close();
-        Controls.Add(close);
-        if (withRequest)
+    public BreakForm(bool evening) : base(Screen.PrimaryScreen!.Bounds)
+    {
+        view.Evening = evening;
+        view.Done = Close;
+        View = view;
+        timer.Tick += (_, _) =>
         {
-            int x = 16;
-            foreach (var (label, min) in new[] { ("Ещё 30 мин", 30), ("Ещё 1 час", 60) })
-            {
-                var b = new Button { Text = label, FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(76, 130, 255), ForeColor = Color.White, Font = new Font("Segoe UI", 10) };
-                b.FlatAppearance.BorderSize = 0;
-                b.SetBounds(x, 92, 160, 40);
-                int m = min;
-                b.Click += async (_, _) => { Close(); await agent.RequestTime(m); };
-                Controls.Add(b);
-                x += 176;
-            }
-        }
-        var t = new System.Windows.Forms.Timer { Interval = 30000 };
-        t.Tick += (_, _) => { t.Stop(); Close(); };
-        t.Start();
+            int left = Math.Max(0, (int)Math.Ceiling((until - DateTime.UtcNow).TotalSeconds));
+            if (left == view.Left) return;
+            view.Left = left;
+            Invalidate();
+            if (left == 0) { timer.Interval = 15000; return; }
+        };
+        timer.Tick += (_, _) => { if (DateTime.UtcNow > until.AddSeconds(14)) Close(); }; // не нажали «Вернуться» — закрываем сами
+        timer.Start();
     }
 
-    protected override bool ShowWithoutActivation => true;
+    protected override void OnFormClosed(FormClosedEventArgs e) { timer.Dispose(); base.OnFormClosed(e); }
 }
