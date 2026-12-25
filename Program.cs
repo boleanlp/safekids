@@ -40,6 +40,13 @@ static class Program
             return;
         }
 
+        // Присмотр за только что установленной версией: запускает прежняя версия из отдельного файла.
+        if (args.Contains("--watch-update"))
+        {
+            if (Installer.IsAdmin() && args.Length == 3) Updater.WatchUpdate(args[1], args[2]);
+            return;
+        }
+
         // Настройка и удаление — только от администратора (родителя).
         if (!Installer.IsAdmin())
         {

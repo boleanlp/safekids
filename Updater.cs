@@ -157,21 +157,36 @@ public static class Updater
         catch (Exception e) { Log.Write("install file: " + e); }
     }
 
+    /// Копия этой версии, которая присматривает за обновлением и, если нужно, возвращается на место.
+    /// Отдельный файл нужен потому, что программа догружает свои части из exe по пути запуска:
+    /// после замены файла по этому пути лежит уже чужая версия.
+    static string WatchExe => Path.Combine(Paths.InstallDir, "SafeKidsWatch.exe");
+
     static string Install(byte[] bytes, Version latest)
     {
         File.WriteAllBytes(NewExe, bytes);
+        File.Copy(Paths.InstalledExe, WatchExe, true);
         var started = DateTime.UtcNow;
         Swap();
         // Новая версия сама перерегистрирует задачи, запустит программу у ребёнка и напишет родителю.
-        Process.Start(new ProcessStartInfo(Paths.InstalledExe, "--post-update " + CurrentText) { UseShellExecute = false });
-        // До компьютера ребёнка не добраться, поэтому проверяем, что новая версия ожила, иначе возвращаем прежнюю.
-        if (Alive(latest, started))
+        try { Process.Start(new ProcessStartInfo(Paths.InstalledExe, "--post-update " + CurrentText) { UseShellExecute = false }); }
+        catch (Exception e) { Log.Write("start new version: " + e.Message); } // файл не запускается совсем: вернёт присмотр
+        Process.Start(new ProcessStartInfo(WatchExe, $"--watch-update {latest.ToString(3)} {started.Ticks}") { UseShellExecute = false });
+        return $"installed {latest.ToString(3)}, watching";
+    }
+
+    /// До компьютера ребёнка не добраться, поэтому проверяем, что новая версия ожила, иначе возвращаем прежнюю.
+    public static void WatchUpdate(string version, string startedTicks)
+    {
+        using var mutex = new Mutex(false, @"Global\SafeKidsUpdater");
+        try { mutex.WaitOne(TimeSpan.FromSeconds(60)); } catch (AbandonedMutexException) { }
+        var v = Version.Parse(version);
+        if (Alive(v, new DateTime(long.Parse(startedTicks), DateTimeKind.Utc)))
         {
+            Log.Write($"update to {version} is healthy");
             try { File.Delete(BadVersionFile); } catch { }
-            return $"installed {latest.ToString(3)}";
         }
-        Rollback(latest);
-        return $"{latest.ToString(3)} did not start, rolled back to {CurrentText}";
+        else Rollback(v);
     }
 
     /// Служба новой версии написала свежий статус в течение трёх минут.
@@ -194,9 +209,8 @@ public static class Updater
             Installer.StopAgents();
             var broken = Path.Combine(Paths.InstallDir, "SafeKids.bad");
             if (File.Exists(broken)) File.Delete(broken);
-            File.Move(Paths.InstalledExe, broken);
-            try { File.Move(OldExe, Paths.InstalledExe); }
-            catch { File.Move(broken, Paths.InstalledExe); throw; }
+            if (File.Exists(Paths.InstalledExe)) File.Move(Paths.InstalledExe, broken);
+            File.Copy(Environment.ProcessPath!, Paths.InstalledExe, true);
             File.WriteAllText(BadVersionFile, bad.ToString(3));
         }
         finally
@@ -205,6 +219,7 @@ public static class Updater
             Installer.RegisterTasks();
             Installer.StartAll();
         }
+        Log.Write("rolled back");
         NotifyParents($"↩️ Версия {bad.ToString(3)} не запустилась на этом компьютере, я вернул прежнюю {CurrentText}. Всё работает как раньше.");
     }
 

@@ -26,12 +26,13 @@ $z = [Math]::Min($screen.Width / 1280, $screen.Height / 800); $W = $screen.Width
 function Shot($name) {
   $b = New-Object System.Drawing.Bitmap $screen.Width, $screen.Height
   $g = [System.Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(0, 0, 0, 0, $b.Size); $g.Dispose()
-  $b.Save("$shots\$name.png"); $b.Dispose()
+  $b.Save("$shots\$name.png"); $b.Save("$shots\$name.jpg", [System.Drawing.Imaging.ImageFormat]::Jpeg); $b.Dispose()
 }
 function Down($x, $y) { [Mouse]::SetCursorPos([int]($x * $z), [int]($y * $z)) | Out-Null; Start-Sleep -Milliseconds 80; [Mouse]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 150 }
 function Up { [Mouse]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 400 }
 function Click($x, $y) { Down $x $y; Up }
 
+try {
 "--- 0.5.1 с настройками"
 $salt = [byte[]](1..16); $hash = [Security.Cryptography.Rfc2898DeriveBytes]::Pbkdf2('4826', $salt, 100000, 'SHA256', 32)
 @{ BotToken = ''; ParentChatIds = @(); PinHash = [Convert]::ToBase64String($hash); PinSalt = [Convert]::ToBase64String($salt); ChildUsers = @($env:USERNAME)
@@ -119,22 +120,26 @@ Check 'сбой записан в журнал' ((Get-Content "$data\log.txt" -R
 
 "--- обновление с проверкой и возврат"
 Start-Process $exe "--install-file `"$NewExe`"" -Wait
-Check 'исправная версия принята' ((Get-Content "$data\log.txt" -Raw) -match "install file: installed $([regex]::Escape($new))")
+Check 'исправная версия принята' (Wait-For { (Get-Content "$data\log.txt" -Raw) -match "update to $([regex]::Escape($new)) is healthy" } 60)
 Copy-Item "$env:windir\System32\where.exe" "$PWD\broken.exe"
 Start-Process $exe "--install-file `"$PWD\broken.exe`"" -Wait
-Check 'неисправная версия откатилась' ((Get-Content "$data\log.txt" -Raw) -match 'did not start, rolled back')
+Check 'неисправная версия откатилась' (Wait-For { (Get-Content "$data\log.txt" -Raw) -match '\] rolled back' } 240)
 Check 'после отката всё работает' ((Wait-For { (Get-Date).ToUniversalTime() - [DateTime](Status).UpdatedUtc -lt [TimeSpan]::FromSeconds(10) } 40) -and (Wait-For { Agent } 40))
 
 "--- присмотр за службой"
 Unregister-ScheduledTask SafeKidsCore -Confirm:$false
 Get-Process SafeKids -ErrorAction SilentlyContinue | Stop-Process -Force
 Start-Process $exe '--update' -Wait
-Check 'обновление восстановило службу' ((Get-ScheduledTask SafeKidsCore) -and (Wait-For { Core } 20))
+Check 'обновление восстановило службу' ((Get-ScheduledTask SafeKidsCore -ErrorAction SilentlyContinue) -and (Wait-For { Core } 20))
 Shot '16-after-guard'
 
-"--- удаление следов"
-Get-Content "$data\log.txt" -Encoding utf8 | Select-Object -Last 150
+} finally {
+"--- журнал службы"
+Get-Content "$data\log.txt" -Encoding utf8 | Select-Object -Last 170
 "--- журнал экрана ребёнка"
 Get-Content "$env:LOCALAPPDATA\SafeKids\log.txt" -Encoding utf8 -ErrorAction SilentlyContinue | Select-Object -Last 60
+# Снимки экрана — и в журнал: оттуда их можно забрать без скачивания архива.
+Get-ChildItem "$shots\*.jpg" | ForEach-Object { "JPG $($_.BaseName) " + [Convert]::ToBase64String([IO.File]::ReadAllBytes($_.FullName)); Remove-Item $_ }
+}
 "`nОшибок: $script:failed"
 if ($script:failed) { exit 1 }

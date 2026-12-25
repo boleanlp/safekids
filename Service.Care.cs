@@ -75,7 +75,7 @@ public partial class CoreService
 
     // ---------- выключение и возвращение на связь ----------
 
-    static readonly TimeSpan OfflineAfter = TimeSpan.FromMinutes(3);
+    static readonly TimeSpan OfflineAfter = TimeSpan.FromMinutes(5);
     DateTime shutdownUtc = DateTime.MinValue;
 
     void CheckShutdown()
