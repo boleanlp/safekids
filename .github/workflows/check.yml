@@ -1,0 +1,29 @@
+# Проверка сборки на настоящей Windows. Ничего не публикует: только собирает и проверяет.
+name: Check
+
+on:
+  push:
+    branches: ['claude/project-thread-ai0pjf']
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Собрать
+        run: dotnet publish SafeKids.csproj -c Release -o out
+      - name: Проверить обновление с 0.5.1 и экраны
+        shell: pwsh
+        run: ./tests/windows.ps1 -NewExe "$PWD\out\SafeKids.exe"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shots
+          path: shots

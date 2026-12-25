@@ -19,7 +19,7 @@ public class SetupForm : Form
         cfg = editing ? Store.Load<AppConfig>(Paths.ConfigFile) : new AppConfig();
         localUsers = Installer.LocalUsers();
 
-        Text = editing ? "SafeKids — настройки" : "SafeKids — установка";
+        Text = editing ? "Kids Time Control — настройки" : "Kids Time Control — установка";
         Font = new Font("Segoe UI", 10);
         StartPosition = FormStartPosition.CenterScreen;
         FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -55,8 +55,8 @@ public class SetupForm : Form
         y += 44;
 
         // 3. Расписание
-        Head("3. Когда компьютер открыт");
-        Note("Например: пн-пт 15:00-19:00; сб,вс 10:00-20:00. Дни, которых нет в списке, закрыты весь день.", 24);
+        Head("3. Разрешённые часы");
+        Note("Например: пн-пт 14:30-21:00; сб,вс 11:00-21:00. Лимит в день (3 ч) и тренировки настраиваются в боте.", 24);
         schedule.SetBounds(X, y, W, 50); schedule.Multiline = true; schedule.Text = cfg.Schedule; Controls.Add(schedule);
         y += 56;
         schedPreview.AutoSize = false; schedPreview.SetBounds(X, y, W, 130); schedPreview.Font = new Font("Consolas", 10); Controls.Add(schedPreview);
@@ -85,7 +85,7 @@ public class SetupForm : Form
         Controls.Add(save);
         if (editing)
         {
-            remove.Text = "Удалить SafeKids";
+            remove.Text = "Удалить Kids Time Control";
             remove.SetBounds(X + W - 180, y, 180, 40);
             remove.Click += (_, _) => Remove();
             Controls.Add(remove);
@@ -113,7 +113,7 @@ public class SetupForm : Form
         foreach (var u in CheckedUsers())
         {
             if (localUsers.First(l => l.name == u).admin)
-                msgs.Add($"⚠ {u} — администратор: сможет отключить SafeKids. Сделайте учётную запись обычной (Параметры → Учётные записи).");
+                msgs.Add($"⚠ {u} — администратор: сможет отключить Kids Time Control. Сделайте учётную запись обычной (Параметры → Учётные записи).");
             if (string.Equals(u, Environment.UserName, StringComparison.OrdinalIgnoreCase))
                 msgs.Add("ℹ Вы отметили себя — компьютер будет блокироваться и для вас (удобно для проверки).");
         }
@@ -174,7 +174,7 @@ public class SetupForm : Form
             {
                 if (!cfg.ParentChatIds.Contains(found)) cfg.ParentChatIds.Add(found);
                 cfg.BotToken = token.Text.Trim();
-                await tg.Send(found, "✅ SafeKids подключён! Сюда будут приходить запросы ребёнка. Не забудьте нажать «Установить» на компьютере.", Tg.ParentKeyboard);
+                await tg.Send(found, "✅ Kids Time Control подключён! Сюда будут приходить запросы ребёнка. Не забудьте нажать «Установить» на компьютере.", Tg.ParentKeyboard);
                 botStatus.ForeColor = Color.DarkGreen;
                 botStatus.Text = "Готово! Телефон подключён. Можно подключить ещё одного родителя: нажмите «Подключить» снова.";
                 UpdateParents();
@@ -192,29 +192,29 @@ public class SetupForm : Form
     void Save()
     {
         var s = Schedule.Parse(schedule.Text, out var err);
-        if (s == null) { MessageBox.Show(this, "Ошибка в расписании: " + err, "SafeKids"); return; }
+        if (s == null) { MessageBox.Show(this, "Ошибка в расписании: " + err, App.Title); return; }
 
         bool needPin = !editing || string.IsNullOrEmpty(cfg.PinHash) || pin1.Text.Length > 0;
         if (needPin)
         {
-            if (pin1.Text.Length < 4 || !pin1.Text.All(char.IsDigit)) { MessageBox.Show(this, "PIN: минимум 4 цифры.", "SafeKids"); return; }
-            if (pin1.Text != pin2.Text) { MessageBox.Show(this, "PIN-коды не совпадают.", "SafeKids"); return; }
+            if (pin1.Text.Length < 4 || !pin1.Text.All(char.IsDigit)) { MessageBox.Show(this, "PIN: минимум 4 цифры.", App.Title); return; }
+            if (pin1.Text != pin2.Text) { MessageBox.Show(this, "PIN-коды не совпадают.", App.Title); return; }
             (cfg.PinHash, cfg.PinSalt) = Pin.Make(pin1.Text);
         }
 
         var checkedUsers = CheckedUsers();
-        if (checkedUsers.Count == 0) { MessageBox.Show(this, "Отметьте хотя бы одну учётную запись, которую нужно блокировать.", "SafeKids"); return; }
+        if (checkedUsers.Count == 0) { MessageBox.Show(this, "Отметьте хотя бы одну учётную запись, которую нужно блокировать.", App.Title); return; }
 
         if (!string.Equals(token.Text.Trim(), cfg.BotToken, StringComparison.Ordinal))
         {
             if (token.Text.Trim().Length > 0 && cfg.ParentChatIds.Count == 0)
-            { MessageBox.Show(this, "Нажмите «Подключить» и отправьте код боту, чтобы подключить телефон.", "SafeKids"); return; }
+            { MessageBox.Show(this, "Нажмите «Подключить» и отправьте код боту, чтобы подключить телефон.", App.Title); return; }
             if (token.Text.Trim().Length == 0) cfg.ParentChatIds.Clear();
             cfg.BotToken = token.Text.Trim();
         }
         if (cfg.BotToken.Length > 0 && cfg.ParentChatIds.Count == 0)
         {
-            if (MessageBox.Show(this, "Telegram-бот не подключён к телефону. Продолжить без него?", "SafeKids", MessageBoxButtons.YesNo) != DialogResult.Yes) return;
+            if (MessageBox.Show(this, "Telegram-бот не подключён к телефону. Продолжить без него?", App.Title, MessageBoxButtons.YesNo) != DialogResult.Yes) return;
             cfg.BotToken = "";
         }
 
@@ -229,29 +229,29 @@ public class SetupForm : Form
             Installer.Install(cfg, tgOffset);
             UseWaitCursor = false;
             MessageBox.Show(this,
-                "Готово! SafeKids установлен.\n\n" +
+                "Готово! Kids Time Control установлен.\n\n" +
                 "Блокировка начнёт работать, когда ребёнок войдёт в Windows (или в течение минуты, если он уже вошёл).\n\n" +
-                "Чтобы поменять настройки или удалить программу, снова запустите SafeKids.exe под своей учётной записью.",
-                "SafeKids");
+                "Чтобы поменять настройки или удалить программу, снова запустите эту программу под своей учётной записью.",
+                App.Title);
             Close();
         }
         catch (Exception e)
         {
             UseWaitCursor = false;
             Log.Write("install: " + e);
-            MessageBox.Show(this, "Ошибка установки: " + e.Message, "SafeKids");
+            MessageBox.Show(this, "Ошибка установки: " + e.Message, App.Title);
         }
     }
 
     void Remove()
     {
-        if (MessageBox.Show(this, "Удалить SafeKids с этого компьютера?", "SafeKids", MessageBoxButtons.YesNo) != DialogResult.Yes) return;
+        if (MessageBox.Show(this, "Удалить Kids Time Control с этого компьютера?", App.Title, MessageBoxButtons.YesNo) != DialogResult.Yes) return;
         try
         {
             Installer.Uninstall();
-            MessageBox.Show(this, "SafeKids удалён.", "SafeKids");
+            MessageBox.Show(this, "Kids Time Control удалён.", App.Title);
             Close();
         }
-        catch (Exception e) { MessageBox.Show(this, "Ошибка: " + e.Message, "SafeKids"); }
+        catch (Exception e) { MessageBox.Show(this, "Ошибка: " + e.Message, App.Title); }
     }
 }
