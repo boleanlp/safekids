@@ -133,17 +133,75 @@ public static class Store
         Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
     };
 
+    /// Копия последнего удачно сохранённого файла.
+    static string Backup(string path) => path + ".bak";
+
+    /// Читает файл. Если он повреждён (например, компьютер выключили из розетки) — берёт резервную копию,
+    /// чтобы не потерять место в книгах, потраченное время и настройки.
     public static T Load<T>(string path) where T : new()
     {
-        try
+        bool exists = File.Exists(path);
+        if (exists && TryRead(path, out T main))
         {
-            if (File.Exists(path)) return JsonSerializer.Deserialize<T>(File.ReadAllText(path)) ?? new T();
+            if (!File.Exists(Backup(path))) WriteBackup(path, JsonSerializer.Serialize(main, Opt));
+            return main;
         }
-        catch (Exception e) { Log.Write("load " + path + ": " + e.Message); }
+        if (File.Exists(Backup(path)) && TryRead(Backup(path), out T copy))
+        {
+            Log.Write("restored from backup: " + path);
+            try { WriteDurable(path, JsonSerializer.Serialize(copy, Opt)); } catch (Exception e) { Log.Write("repair " + path + ": " + e.Message); }
+            return copy;
+        }
+        if (exists) Log.Write("data lost, starting empty: " + path);
         return new T();
     }
 
+    static bool TryRead<T>(string path, out T value)
+    {
+        value = default;
+        for (int attempt = 1; ; attempt++)
+        {
+            try
+            {
+                value = JsonSerializer.Deserialize<T>(File.ReadAllText(path));
+                if (value != null) return true;
+                Log.Write("load " + path + ": empty");
+                return false;
+            }
+            // Файл может быть ненадолго занят (антивирус): это не повреждение, пробуем ещё раз.
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException && attempt < 5) { Thread.Sleep(200); }
+            catch (Exception e) { Log.Write("load " + path + ": " + e.Message); return false; }
+        }
+    }
+
+    /// Надёжное сохранение: данные сразу попадают на диск, рядом остаётся резервная копия.
     public static void Save<T>(string path, T obj)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var json = JsonSerializer.Serialize(obj, Opt);
+        WriteDurable(path, json);
+        WriteBackup(path, json);
+    }
+
+    static void WriteBackup(string path, string json)
+    {
+        try { WriteDurable(Backup(path), json); }
+        catch (Exception e) { Log.Write("backup " + path + ": " + e.Message); }
+    }
+
+    static void WriteDurable(string path, string json)
+    {
+        var tmp = path + ".tmp";
+        using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write))
+        {
+            fs.Write(System.Text.Encoding.UTF8.GetBytes(json));
+            fs.Flush(true); // без этого после отключения питания файл может оказаться пустым
+        }
+        File.Move(tmp, path, true);
+    }
+
+    /// Для статуса: он пишется каждые несколько секунд и не нужен после перезагрузки.
+    public static void SaveQuick<T>(string path, T obj)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         var tmp = path + ".tmp";

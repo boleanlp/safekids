@@ -214,7 +214,7 @@ public partial class CoreService
         status.UpdatedUtc = nowUtc;
         try
         {
-            Store.Save(Paths.StatusFile, status);
+            Store.SaveQuick(Paths.StatusFile, status);
             lastStatusKey = key;
             lastStatusWrite = nowUtc;
         }
@@ -499,6 +499,8 @@ public partial class CoreService
             await ReadCommand(chat, cmd == "/read" ? arg : "");
         else if (cmd == "/books")
             await BooksCommand(chat);
+        else if (cmd == "/page")
+            await PageCommand(chat, arg);
         else if (cmd == "/update")
         {
             try { File.WriteAllText(Updater.RequestFile, DateTime.UtcNow.ToString("o")); }
@@ -540,6 +542,7 @@ public partial class CoreService
                 "🔑 /pin 1234 — сменить PIN родителя\n" +
                 "📖 /read — чтение вслух: сколько прочитано, настройки\n" +
                 "📚 /books — книги (новую книгу просто пришлите файлом .txt, .fb2 или .epub)\n" +
+                "🔖 /page — с какой страницы продолжить книгу\n" +
                 "🔄 /update — проверить обновление программы\n\n" +
                 "Время тратится, только пока ребёнок нажал «Начать». Вечером придёт один отчёт за день.\n" +
                 "Когда ребёнок попросит время, здесь появятся кнопки.", Tg.ParentKeyboard);
