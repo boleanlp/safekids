@@ -1,4 +1,3 @@
-using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Drawing.Text;
@@ -369,7 +368,7 @@ public class Painter
     }
 
     /// Обычная кнопка: значок слева от надписи, всё по центру.
-    public void TextButton(string id, RectangleF r, Look look, string text, float px, Action click, bool enabled = true, string icon = null, float iconSize = 24, bool fillIcon = false) =>
+    public void TextButton(string id, RectangleF r, Look look, string text, float px, Action click, bool enabled = true, string icon = null, float iconSize = 24) =>
         Button(id, r, look, enabled, click, (p, b, ink) =>
         {
             float gap = icon != null && text.Length > 0 ? iconSize * 0.42f : 0;
@@ -377,7 +376,7 @@ public class Painter
             var t = p.Fit(text, Fonts.Heavy, px, room);
             float w = p.Width(t, Fonts.Heavy, px) + (icon != null ? iconSize + gap : 0);
             float x = b.X + (b.Width - w) / 2;
-            if (icon != null) { p.Icon(icon, x, b.Y + (b.Height - iconSize) / 2, iconSize, ink, fillIcon); x += iconSize + gap; }
+            if (icon != null) { p.Icon(icon, x, b.Y + (b.Height - iconSize) / 2, iconSize, ink); x += iconSize + gap; }
             p.Line(t, x, b.Y, b.Height, Fonts.Heavy, px, ink);
         });
 

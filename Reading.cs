@@ -2,7 +2,6 @@ using System.IO.Compression;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Xml;
 
@@ -30,7 +29,6 @@ public class ReadingStatus
     public bool Allowed { get; set; }
     /// Почему нельзя (или что происходит, например «скачиваю модель»).
     public string Note { get; set; } = "";
-    public bool ModelReady { get; set; }
     public int TodayMinutes { get; set; }
     public int CapMinutes { get; set; }
     public int WordsPerUnit { get; set; }
@@ -58,7 +56,7 @@ public static class ReadingPaths
     public const string ModelUrl = "https://alphacephei.com/vosk/models/vosk-model-small-ru-0.22.zip";
     public static string ModelDir => Path.Combine(ModelsDir, ModelName);
     public static bool ModelReady => File.Exists(Path.Combine(ModelDir, "am", "final.mdl")) && File.Exists(Path.Combine(ModelDir, "ready"));
-    /// Библиотеки распознавания речи (служба распаковывает их из exe; ребёнок может только читать).
+    /// Библиотеки распознавания речи (служба скачивает их; ребёнок может только читать).
     public static string VoskDir => Path.Combine(Paths.PublicDir, "vosk");
 }
 

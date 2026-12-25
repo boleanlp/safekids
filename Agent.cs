@@ -34,8 +34,7 @@ public class AgentContext : ApplicationContext
     }
     long lastEventId = -1;
     DateTime lastRequestUtc = DateTime.MinValue;
-    DateTime? warnedFor;
-    bool warned5, warned1;
+    readonly TimeWarning warning = new();
     bool exiting;
 
     public static string User => Environment.UserName;
@@ -198,9 +197,7 @@ public class AgentContext : ApplicationContext
             var until = status.UntilUtc.Value;
             var left = until - DateTime.UtcNow;
             tray.Text = status.Session ? $"{App.Title}: осталось {(int)Math.Ceiling(left.TotalMinutes)} мин (до {status.UntilText})" : $"{App.Title}: открыто до {status.UntilText}";
-            if (warnedFor != until) { warnedFor = until; warned5 = left.TotalMinutes <= 5; warned1 = left.TotalMinutes <= 1; }
-            if (!warned5 && left.TotalMinutes <= 5) { warned5 = true; ShowToast($"Осталось 5 минут (до {status.UntilText})", true); }
-            if (!warned1 && left.TotalMinutes <= 1) { warned1 = true; ShowToast("Осталась 1 минута! Сохрани игру или работу.", true); }
+            if (warning.Next(until, DateTime.UtcNow, status.UntilText) is string warn) ShowToast(warn, true);
         }
     }
 

@@ -43,6 +43,7 @@ public partial class CoreService
         StartCare();
         StartReading();
         _ = Task.Run(BotLoop);
+        _ = Task.Run(NoticeLoop);
         while (!exiting)
         {
             try { Tick().GetAwaiter().GetResult(); }
@@ -168,13 +169,12 @@ public partial class CoreService
         {
             if (File.Exists(Paths.StopFile) || !File.Exists(Paths.ConfigFile)) { exiting = true; return; }
             if (File.GetLastWriteTimeUtc(Paths.ConfigFile) != cfgStamp) { LoadConfig(); Log.Write("config reloaded"); lastStatusKey = ""; }
-            await CheckTimeZone();
+            CheckTimeZone();
             AccountTime(DateTime.UtcNow);
             await ProcessInbox();
-            CheckShutdown();
-            await EveningReport(DateTime.UtcNow);
+            await CheckShutdown();
+            EveningReport(DateTime.UtcNow);
             WeeklyReport(DateTime.UtcNow);
-            await FlushNotices();
             WriteStatus();
         }
         finally { gate.Release(); }
@@ -187,14 +187,14 @@ public partial class CoreService
         GuardTasks();
     }
 
-    async Task CheckTimeZone()
+    void CheckTimeZone()
     {
         TimeZoneInfo.ClearCachedData();
         var current = TimeZoneInfo.Local.Id;
         if (current == cfg.TimeZoneId || current == tzWarnedFor) return;
         tzWarnedFor = current;
         Log.Write($"time zone changed in Windows: {current} (schedule uses {cfg.TimeZoneId})");
-        await NotifyParents($"⚠️ На компьютере сменили часовой пояс на «{TimeZoneInfo.Local.DisplayName}». На расписание это не влияет: {App.Title} считает время по поясу «{tz.DisplayName}». Если вы переехали, откройте настройки {App.Title} на компьютере и нажмите «Сохранить».");
+        QueueNotice($"⚠️ На компьютере сменили часовой пояс на «{TimeZoneInfo.Local.DisplayName}». На расписание это не влияет: {App.Title} считает время по поясу «{tz.DisplayName}». Если вы переехали, откройте настройки {App.Title} на компьютере и нажмите «Сохранить».");
     }
 
     void WriteStatus()
@@ -273,8 +273,8 @@ public partial class CoreService
             handled++;
             if (!cfg.ChildUsers.Contains(req.User ?? "", StringComparer.OrdinalIgnoreCase)) continue;
             if (req.Kind == "time") await RequestTime(req.User, req.Minutes is 15 or 30 or 60 ? req.Minutes : 30);
-            else if (req.Kind == "pin") await TryPin(req.User, req.Pin ?? "");
-            else if (req.Kind == "read") await HandleReading(req);
+            else if (req.Kind == "pin") TryPin(req.User, req.Pin ?? "");
+            else if (req.Kind == "read") HandleReading(req);
             else if (req.Kind == "start") StartSession(req.User);
             else if (req.Kind == "stop") StopSession(req.User);
             else if (req.Kind == "break") StartBreak();
@@ -305,13 +305,7 @@ public partial class CoreService
                 new[] { Tg.Btn("❌ Отказать", $"d:{id}") }
             }
         };
-        int sent = 0;
-        foreach (var chat in cfg.ParentChatIds.ToList())
-        {
-            try { await Bot().Send(chat, text, kb); sent++; }
-            catch (Exception e) { Log.Write("request send: " + e.Message); }
-        }
-        if (sent > 0)
+        if (await SendNow(text, kb))
         {
             st.AsksToday++;
             SaveState();
@@ -320,7 +314,7 @@ public partial class CoreService
         else { lastRequest.Remove(user); Emit(user, "Не получилось отправить. Проверь интернет."); }
     }
 
-    async Task TryPin(string user, string pin)
+    void TryPin(string user, string pin)
     {
         if (DateTime.UtcNow < pinBlockedUntilUtc) { Emit(user, "Слишком много попыток. Подождите 5 минут."); return; }
         if (Pin.Check(cfg, pin))
@@ -328,7 +322,7 @@ public partial class CoreService
             pinFailures = 0;
             var until = Grant(cfg.PinUnlockMinutes);
             Emit(user, $"Открыто PIN-кодом до {Hm(until)}.");
-            await NotifyParents($"🔑 Компьютер {user} открыт PIN-кодом до {Hm(until)}.");
+            QueueNotice($"🔑 Компьютер {user} открыт PIN-кодом до {Hm(until)}.");
             return;
         }
         pinFailures++;
@@ -338,19 +332,24 @@ public partial class CoreService
             pinFailures = 0;
             pinBlockedUntilUtc = DateTime.UtcNow.AddMinutes(5);
             Emit(user, "Неверный PIN. Ввод заблокирован на 5 минут.");
-            await NotifyParents($"⚠️ Кто-то 5 раз ввёл неверный PIN на компьютере {user}.");
+            QueueNotice($"⚠️ Кто-то 5 раз ввёл неверный PIN на компьютере {user}.");
             return;
         }
         Emit(user, "Неверный PIN.");
     }
 
-    async Task NotifyParents(string text)
+    /// Отправляет всем родителям сразу и ждёт результата. true — дошло хотя бы до одного.
+    /// Служба в это время стоит, поэтому обычные сообщения идут через QueueNotice.
+    async Task<bool> SendNow(string text, object markup = null)
     {
-        if (!HasBot) return;
-        foreach (var chat in cfg.ParentChatIds.ToList())
+        if (!HasBot) return false;
+        var bot = Bot();
+        var sent = await Task.WhenAll(cfg.ParentChatIds.Select(async chat =>
         {
-            try { await Bot().Send(chat, text); } catch (Exception e) { Log.Write("notify: " + e.Message); }
-        }
+            try { await (markup == null ? bot.Send(chat, text) : bot.Send(chat, text, markup)); return true; }
+            catch (Exception e) { Log.Write("send now: " + e.Message); return false; }
+        }));
+        return sent.Contains(true);
     }
 
     // ---------- Telegram ----------
@@ -379,8 +378,8 @@ public partial class CoreService
                 var bot = Bot();
                 if (!commandsSet)
                 {
-                    commandsSet = true;
-                    try { await bot.SetCommands(); } catch (Exception e) { Log.Write("setMyCommands: " + e.Message); }
+                    try { await bot.SetCommands(); commandsSet = true; }
+                    catch (Exception e) when (e is not (HttpRequestException or TaskCanceledException)) { Log.Write("setMyCommands: " + e.Message); commandsSet = true; }
                 }
                 var updates = await bot.GetUpdates(st.TelegramOffset, Returning() ? 0 : 25);
                 await gate.WaitAsync();

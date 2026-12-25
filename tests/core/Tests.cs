@@ -11,6 +11,8 @@ class FakeTelegram
     public readonly List<(string method, string body)> Calls = new();
     public readonly List<string> Updates = new();
     public bool Down;
+    /// Через сколько запросов getUpdates пропадёт связь; сколько отправок подряд ответить ошибкой 502; задержка ответа.
+    public int DownAfterUpdates = -1, Errors, SlowMs;
     int id = 100;
 
     public FakeTelegram()
@@ -31,7 +33,13 @@ class FakeTelegram
                 var body = await new StreamReader(c.Request.InputStream).ReadToEndAsync();
                 var method = c.Request.Url!.AbsolutePath.Split('/').Last();
                 string res = "{\"ok\":true,\"result\":{}}";
+                if (method == "getUpdates" && DownAfterUpdates >= 0 && DownAfterUpdates-- == 0) { c.Response.Abort(); return; }
                 if (Down) { c.Response.Abort(); return; }
+                if (method == "sendMessage")
+                {
+                    if (SlowMs > 0) await Task.Delay(SlowMs);
+                    if (Errors > 0) { Errors--; c.Response.StatusCode = 502; c.Response.Close(); return; }
+                }
                 if (method == "getUpdates")
                 {
                     var q = JsonDocument.Parse(body).RootElement;
@@ -120,11 +128,11 @@ public partial class CoreService
 
     string LastEvent => events.Count == 0 ? "" : events[^1].Text;
 
-    async Task ReadPage(int page)
+    void ReadPage(int page)
     {
         lastReadUtc = DateTime.MinValue;
         var words = Words.Of(Book.Load("b1").Pages[page]).Select((w, i) => new RecWord { W = w, S = i * 0.5, E = i * 0.5 + 0.4 }).ToList();
-        await HandleReading(new InboxRequest { Kind = "read", User = "Миша", Book = "b1", Page = page, Words = words });
+        HandleReading(new InboxRequest { Kind = "read", User = "Миша", Book = "b1", Page = page, Words = words });
     }
 
     static async Task Main()
@@ -139,6 +147,8 @@ public partial class CoreService
         await LogAndCrash();
         await Eyes();
         await WholeLoop();
+        await BadConnection();
+        Warnings();
         Console.WriteLine($"\n{passed} ok, {failed} failed");
         Environment.Exit(failed == 0 ? 0 : 1);
     }
@@ -174,7 +184,7 @@ public partial class CoreService
         Console.WriteLine("Чтение после дневного максимума");
         Fresh();
         var c = Make();
-        for (int i = 0; i < 6; i++) await c.ReadPage(i);
+        for (int i = 0; i < 6; i++) c.ReadPage(i);
         Check("минут не больше максимума", c.st.ReadMinutesToday == 10, c.st.ReadMinutesToday.ToString());
         Check("страницы засчитаны все", c.st.BookProgress["b1"] == 6 && c.st.ReadPagesToday == 6, c.LastEvent);
         Check("ребёнку сказали про максимум", c.LastEvent.Contains("максимум"), c.LastEvent);
@@ -338,5 +348,58 @@ public partial class CoreService
         File.WriteAllText(Paths.StopFile, "");
         await Task.WhenAny(run, Task.Delay(5000));
         Check("остановилась по флагу и убрала метку", run.IsCompleted && !File.Exists(Paths.RunningFile));
+    }
+
+    static async Task BadConnection()
+    {
+        Console.WriteLine("Плохая связь");
+        Fresh();
+        var c = Make();
+        c.QueueNotice("важное сообщение");
+        fake.Errors = 1;
+        await c.FlushNotices();
+        Check("после ошибки сервера сообщение не потеряно", c.notices.Count == 1);
+        c.nextNoticeTry = DateTime.MinValue;
+        await c.FlushNotices();
+        Check("и дошло со второй попытки", c.notices.Count == 0 && fake.All.Contains("важное сообщение"));
+
+        fake.SlowMs = 3000;
+        c.QueueNotice("долгое сообщение");
+        c.exiting = false;
+        var loop = Task.Run(c.NoticeLoop);
+        await Task.Delay(300);
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        File.WriteAllText(Path.Combine(Paths.InboxDir, "s.json"), JsonSerializer.Serialize(new InboxRequest { Kind = "start", User = "Миша" }));
+        await c.Tick();
+        Check("«Начать» работает сразу, даже если Telegram отвечает долго", c.st.Session && clock.ElapsedMilliseconds < 1500, clock.ElapsedMilliseconds + " мс");
+        c.exiting = true;
+        await loop;
+        fake.SlowMs = 0;
+
+        Fresh();
+        Store.Save(Paths.SeenFile, new SeenInfo { LastUtc = DateTime.UtcNow.AddHours(-1) });
+        fake.Text("/lock", 30);
+        c = Make();
+        var first = await c.Bot().GetUpdates(0, 0);
+        fake.DownAfterUpdates = 0;
+        await c.WelcomeBack(c.Bot(), first);
+        await c.FlushNotices();
+        Check("связь пропала при возвращении: пропущенная команда всё равно названа", fake.All.Contains("/lock"), fake.All);
+    }
+
+    /// Время идёт как в службе: конец сеанса каждую секунду пересчитывается и чуть сдвигается.
+    static void Warnings()
+    {
+        Console.WriteLine("Предупреждения о конце времени");
+        var w = new TimeWarning();
+        var start = new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
+        var said = new List<string>();
+        for (int i = 0; i < 600; i++)
+            if (w.Next(start.AddMinutes(10).AddMilliseconds(i % 7), start.AddSeconds(i), "12:10") is string s) said.Add($"{i / 60}: {s}");
+        Check("за 5 минут и за 1 минуту, по одному разу", said.Count == 2 && said[0].StartsWith("5: Осталось 5") && said[1].StartsWith("9: Осталась 1"), string.Join("; ", said));
+        said.Clear();
+        for (int i = 600; i < 1200; i++)
+            if (w.Next(start.AddMinutes(20), start.AddSeconds(i), "12:20") is string s) said.Add(s);
+        Check("после добавленного времени предупреждает снова", said.Count == 2, string.Join("; ", said));
     }
 }

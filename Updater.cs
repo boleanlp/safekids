@@ -65,6 +65,8 @@ public static class Updater
         catch (Exception e)
         {
             Log.Write("update error: " + e);
+            // Нет интернета или GitHub недоступен: следующая попытка через час, а не через сутки.
+            try { File.WriteAllText(LastCheckFile, (DateTime.UtcNow - CheckEvery + TimeSpan.FromHours(1)).ToString("o")); } catch { }
             if (requested) NotifyParents("❗ Не удалось обновить: " + e.Message);
         }
     }
@@ -162,21 +164,42 @@ public static class Updater
     /// после замены файла по этому пути лежит уже чужая версия.
     static string WatchExe => Path.Combine(Paths.InstallDir, "SafeKidsWatch.exe");
 
+    /// Копия 0.5.1 и старше: они не умеют присматривать за обновлением, за них это делает новая версия.
+    static string BackExe => Path.Combine(Paths.InstallDir, "SafeKidsBack.exe");
+    static readonly Version FirstWatching = new(0, 6, 0);
+
     static string Install(byte[] bytes, Version latest)
     {
-        File.WriteAllBytes(NewExe, bytes);
+        using (var fs = new FileStream(NewExe, FileMode.Create, FileAccess.Write))
+        {
+            fs.Write(bytes);
+            fs.Flush(true); // если сразу после обновления отключат питание, файл не должен оказаться пустым
+        }
         File.Copy(Paths.InstalledExe, WatchExe, true);
         var started = DateTime.UtcNow;
         Swap();
         // Новая версия сама перерегистрирует задачи, запустит программу у ребёнка и напишет родителю.
         try { Process.Start(new ProcessStartInfo(Paths.InstalledExe, "--post-update " + CurrentText) { UseShellExecute = false }); }
         catch (Exception e) { Log.Write("start new version: " + e.Message); } // файл не запускается совсем: вернёт присмотр
-        Process.Start(new ProcessStartInfo(WatchExe, $"--watch-update {latest.ToString(3)} {started.Ticks}") { UseShellExecute = false });
+        StartWatch(latest.ToString(3), started);
         return $"installed {latest.ToString(3)}, watching";
     }
 
+    static void StartWatch(string version, DateTime started, string from = "") =>
+        Process.Start(new ProcessStartInfo(WatchExe, $"--watch-update {version} {started.Ticks} {from}") { UseShellExecute = false });
+
+    /// Нас поставила старая версия, которая за обновлением не присматривает: делаем это сами.
+    static void WatchAfterOld(string fromVersion)
+    {
+        if (!Version.TryParse(fromVersion, out var from) || from >= FirstWatching || !File.Exists(OldExe)) return;
+        File.Copy(OldExe, BackExe, true);
+        File.Copy(Paths.InstalledExe, WatchExe, true);
+        StartWatch(CurrentText, DateTime.UtcNow, fromVersion);
+    }
+
     /// До компьютера ребёнка не добраться, поэтому проверяем, что новая версия ожила, иначе возвращаем прежнюю.
-    public static void WatchUpdate(string version, string startedTicks)
+    /// from — версия, которая лежит в BackExe; null — прежняя версия и есть эта программа.
+    public static void WatchUpdate(string version, string startedTicks, string from)
     {
         using var mutex = new Mutex(false, @"Global\SafeKidsUpdater");
         try { mutex.WaitOne(TimeSpan.FromSeconds(60)); } catch (AbandonedMutexException) { }
@@ -184,9 +207,10 @@ public static class Updater
         if (Alive(v, new DateTime(long.Parse(startedTicks), DateTimeKind.Utc)))
         {
             Log.Write($"update to {version} is healthy");
-            try { File.Delete(BadVersionFile); } catch { }
+            try { File.Delete(BadVersionFile); File.Delete(BackExe); } catch { }
         }
-        else Rollback(v);
+        else if (from == null) Rollback(v, Environment.ProcessPath!, CurrentText);
+        else Rollback(v, BackExe, from);
     }
 
     /// Служба новой версии написала свежий статус в течение трёх минут.
@@ -201,26 +225,26 @@ public static class Updater
         return false;
     }
 
-    static void Rollback(Version bad)
+    static void Rollback(Version bad, string previousExe, string previous)
     {
-        Log.Write($"rollback from {bad} to {CurrentText}");
+        Log.Write($"rollback from {bad} to {previous}");
         try
         {
             Installer.StopAgents();
             var broken = Path.Combine(Paths.InstallDir, "SafeKids.bad");
             if (File.Exists(broken)) File.Delete(broken);
             if (File.Exists(Paths.InstalledExe)) File.Move(Paths.InstalledExe, broken);
-            File.Copy(Environment.ProcessPath!, Paths.InstalledExe, true);
+            File.Copy(previousExe, Paths.InstalledExe, true);
             File.WriteAllText(BadVersionFile, bad.ToString(3));
         }
         finally
         {
             try { File.Delete(Paths.StopFile); } catch { }
-            Installer.RegisterTasks();
+            try { Installer.RegisterTasks(); } catch (Exception e) { Log.Write("rollback tasks: " + e.Message); }
             Installer.StartAll();
         }
         Log.Write("rolled back");
-        NotifyParents($"↩️ Версия {bad.ToString(3)} не запустилась на этом компьютере, я вернул прежнюю {CurrentText}. Всё работает как раньше.");
+        NotifyParents($"↩️ Версия {bad.ToString(3)} не запустилась на этом компьютере, я вернул прежнюю {previous}. Всё работает как раньше.");
     }
 
     /// Меняет exe на новый. Запущенный exe нельзя перезаписать, но можно переименовать.
@@ -243,6 +267,7 @@ public static class Updater
     /// Запускается новой версией сразу после замены файла.
     public static void PostUpdate(string fromVersion)
     {
+        try { WatchAfterOld(fromVersion); } catch (Exception e) { Log.Write("watch after old: " + e.Message); }
         try
         {
             Installer.RegisterTasks();
@@ -296,7 +321,7 @@ public static class Updater
     <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
     <AllowHardTerminate>true</AllowHardTerminate>
     <StartWhenAvailable>true</StartWhenAvailable>
-    <RunOnlyIfNetworkAvailable>true</RunOnlyIfNetworkAvailable>
+    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
     <IdleSettings><StopOnIdleEnd>false</StopOnIdleEnd><RestartOnIdle>false</RestartOnIdle></IdleSettings>
     <AllowStartOnDemand>true</AllowStartOnDemand>
     <Enabled>true</Enabled>

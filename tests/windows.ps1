@@ -44,6 +44,7 @@ $text = 'Молодая рыжая собака — помесь такса с �
 Set-Content "$data\public\books\kashtanka.txt" (($text + "`n") * 20) -Encoding utf8
 Set-Content "$data\public\books\index.json" '[{"Id":"kashtanka","Title":"Каштанка","Pages":20,"Words":1300}]' -Encoding utf8
 Invoke-WebRequest 'https://github.com/boleanlp/safekids/releases/download/v0.5.1/SafeKids.exe' -OutFile $exe
+$exe51 = "$PWD\old51.exe"; Copy-Item $exe $exe51
 Start-Process $exe '--post-update 0.5.0' -Wait
 Check '0.5.1 работает' (Wait-For { (Status).Version -eq '0.5.1' -and (Agent) } 90)
 Start-Sleep 5; Shot '00-old'
@@ -56,6 +57,7 @@ Move-Item $exe "$inst\SafeKids.old"; Copy-Item $NewExe $exe; Remove-Item "$data\
 $new = (Get-Item $exe).VersionInfo.ProductVersion.Split('+')[0]
 Start-Process $exe '--post-update 0.5.1' -Wait
 Check "служба $new работает" (Wait-For { (Status).Version -eq $new } 60)
+Check 'после старой версии новая присмотрела за собой' (Wait-For { (Get-Content "$data\log.txt" -Raw) -match 'is healthy' } 30)
 Check 'экран ребёнка открылся' (Wait-For { Agent } 60)
 Start-Sleep 5; Shot '01-home'
 $c = Get-Content "$data\private\config.json" -Raw -Encoding utf8 | ConvertFrom-Json; $s = State
@@ -120,7 +122,7 @@ Check 'сбой записан в журнал' ((Get-Content "$data\log.txt" -R
 
 "--- обновление с проверкой и возврат"
 Start-Process $exe "--install-file `"$NewExe`"" -Wait
-Check 'исправная версия принята' (Wait-For { (Get-Content "$data\log.txt" -Raw) -match "update to $([regex]::Escape($new)) is healthy" } 60)
+Check 'исправная версия принята' (Wait-For { (Get-Content "$data\log.txt" -Raw) -match "is healthy[\s\S]*is healthy" } 60)
 Copy-Item "$env:windir\System32\where.exe" "$PWD\broken.exe"
 Start-Process $exe "--install-file `"$PWD\broken.exe`"" -Wait
 Check 'неисправная версия откатилась' (Wait-For { (Get-Content "$data\log.txt" -Raw) -match '\] rolled back' } 240)
@@ -132,6 +134,18 @@ Get-Process SafeKids -ErrorAction SilentlyContinue | Stop-Process -Force
 Start-Process $exe '--update' -Wait
 Check 'обновление восстановило службу' ((Get-ScheduledTask SafeKidsCore -ErrorAction SilentlyContinue) -and (Wait-For { Core } 20))
 Shot '16-after-guard'
+
+"--- возврат на 0.5.1, если новая версия не заработала"
+Set-Content "$data\stop" 'stop'; Wait-For { -not (Get-Process SafeKids -ErrorAction SilentlyContinue) } 8 | Out-Null
+Get-Process SafeKids -ErrorAction SilentlyContinue | Stop-Process -Force
+Copy-Item $exe51 "$inst\SafeKids.old" -Force
+# Занимаем метку службы: новая версия запустится, но служба работать не сможет.
+$block = New-Object System.Threading.Mutex($true, 'Global\SafeKidsCore'); Remove-Item "$data\stop" -ErrorAction SilentlyContinue
+Start-Process $exe '--post-update 0.5.1' -Wait
+Check 'вернулась прежняя 0.5.1' (Wait-For { (Get-Item $exe).VersionInfo.ProductVersion -like '0.5.1*' } 260)
+$block.ReleaseMutex(); $block.Dispose()
+Check '0.5.1 снова работает' ((Wait-For { (Status).Version -eq '0.5.1' -and (Get-Date).ToUniversalTime() - [DateTime](Status).UpdatedUtc -lt [TimeSpan]::FromSeconds(10) } 90) -and (Wait-For { Agent } 40))
+$s = State; Check 'место в книге на месте' ($s.BookProgress.kashtanka -eq 4)
 
 } finally {
 "--- журнал службы"

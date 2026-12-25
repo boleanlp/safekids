@@ -24,6 +24,8 @@ public class Tg
         using var resp = await Http.PostAsync($"{Api}/bot{token}/{method}", body);
         if (resp.Headers.Date is DateTimeOffset date) ServerOffset = date.UtcDateTime - DateTime.UtcNow;
         var s = await resp.Content.ReadAsStringAsync();
+        // Сервер перегружен или просит подождать: это как пропавшая связь, сообщение надо повторить позже.
+        if ((int)resp.StatusCode is 429 or >= 500) throw new HttpRequestException($"{method}: {(int)resp.StatusCode}");
         using var doc = JsonDocument.Parse(s);
         if (!doc.RootElement.TryGetProperty("ok", out var ok) || !ok.GetBoolean())
         {

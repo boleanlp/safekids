@@ -97,11 +97,6 @@ public partial class CoreService
 
     // ---------- состояние ----------
 
-    void RollReadingDay() => RollDay(DateTime.UtcNow);
-
-    /// Читать за время можно до конца сегодняшних разрешённых часов.
-    DateTime DeadlineUtc() => HoursEndTodayUtc(DateTime.UtcNow) ?? DateTime.MinValue;
-
     static int? ParseHm(string s)
     {
         var p = (s ?? "").Trim().Replace('.', ':').Split(':');
@@ -110,7 +105,7 @@ public partial class CoreService
         return null;
     }
 
-    bool BeforeDeadline() => DateTime.UtcNow < DeadlineUtc();
+    /// Читать за время можно до конца сегодняшних разрешённых часов.
     string UntilText => HoursEndTodayUtc(DateTime.UtcNow) is DateTime e ? Hm(e) : "конца разрешённых часов";
 
     /// Почему сейчас нельзя читать за время; null — можно.
@@ -120,21 +115,21 @@ public partial class CoreService
         if (!VoskNative.Ready) return modelNote.Length > 0 ? modelNote : "Готовлю распознавание речи…";
         if (!ReadingPaths.ModelReady) return modelNote.Length > 0 ? modelNote : "Готовлю распознавание речи…";
         if (st.ForceLockUntilUtc > DateTime.UtcNow) return "Сегодня чтение закрыто родителем.";
-        if (!BeforeDeadline()) return HoursEndTodayUtc(DateTime.UtcNow) == null ? "Сегодня компьютер по расписанию закрыт, читать за время нельзя." : $"Читать за время можно до {UntilText}. Приходи завтра!";
+        if (HoursEndTodayUtc(DateTime.UtcNow) is not DateTime end) return "Сегодня компьютер по расписанию закрыт, читать за время нельзя.";
+        if (DateTime.UtcNow >= end) return $"Читать за время можно до {UntilText}. Приходи завтра!";
         if (books.Count == 0) return "Книг пока нет. Родитель может прислать книгу через Telegram-бот.";
         return null;
     }
 
     ReadingStatus ReadingStatusNow()
     {
-        RollReadingDay();
+        RollDay(DateTime.UtcNow);
         var blocker = ReadingBlocker();
         return new ReadingStatus
         {
             Enabled = cfg.ReadingEnabled,
             Allowed = blocker == null,
             Note = blocker ?? "",
-            ModelReady = ReadingPaths.ModelReady,
             TodayMinutes = st.ReadMinutesToday,
             CapMinutes = cfg.ReadDailyCapMinutes,
             WordsPerUnit = cfg.ReadWordsPerUnit,
@@ -158,9 +153,9 @@ public partial class CoreService
         lastStatusKey = "";
     }
 
-    async Task HandleReading(InboxRequest req)
+    void HandleReading(InboxRequest req)
     {
-        RollReadingDay();
+        RollDay(DateTime.UtcNow);
         var info = books.FirstOrDefault(b => b.Id == req.Book);
         if (info == null) { Answer(req.User, req, false, "Этой книги больше нет."); return; }
         Book book;
@@ -168,11 +163,6 @@ public partial class CoreService
         catch (Exception e) { Log.Write("book load: " + e.Message); Answer(req.User, req, false, "Не удалось открыть книгу."); return; }
         if (req.Page < 0 || req.Page >= book.Pages.Count) return;
         int progress = st.BookProgress.TryGetValue(info.Id, out var p) ? p : 0;
-
-        if (req.Kind == "skip")
-        {
-            return; // пропуск страниц убран в 0.5.1
-        }
 
         var blocker = ReadingBlocker();
         if (blocker != null) { Answer(req.User, req, false, blocker); return; }
@@ -227,25 +217,17 @@ public partial class CoreService
             Answer(req.User, req, true, $"Страница засчитана! До +{cfg.ReadMinutesPerUnit} мин осталось {unit - st.ReadBank} слов.");
             return;
         }
-        var where = CreditReading(earned);
-        Answer(req.User, req, true, $"Страница засчитана, +{earned} мин! {where}");
-        WriteStatus(); // ребёнок видит ответ сразу, даже если Telegram отвечает долго
-        await NotifyParents($"📖 {req.User} читает «{info.Title}» (стр. {req.Page + 1} из {book.Pages.Count}): +{earned} мин.\n" +
+        // Минуты уже в st.ReadMinutesToday: это часть общего баланса (Service.Time.cs).
+        Answer(req.User, req, true, $"Страница засчитана, +{earned} мин! На сегодня осталось {LeftMinutes(DateTime.UtcNow)} мин.");
+        QueueNotice($"📖 {req.User} читает «{info.Title}» (стр. {req.Page + 1} из {book.Pages.Count}): +{earned} мин.\n" +
                             $"Сегодня за чтение: {st.ReadMinutesToday} из {cfg.ReadDailyCapMinutes} мин, {st.ReadPagesToday} стр., {st.ReadWordsToday} слов.");
-    }
-
-    /// Заработанные чтением минуты уже учтены в st.ReadMinutesToday — это часть общего баланса (Service.Time.cs).
-    string CreditReading(int minutes)
-    {
-        lastStatusKey = "";
-        return BalanceNow();
     }
 
     // ---------- бот ----------
 
     async Task ReadCommand(long chat, string arg)
     {
-        RollReadingDay();
+        RollDay(DateTime.UtcNow);
         var a = arg.Trim().ToLowerInvariant();
         if (a is "on" or "вкл" or "включить") { cfg.ReadingEnabled = true; SaveConfig(); }
         else if (a is "off" or "выкл" or "выключить") { cfg.ReadingEnabled = false; SaveConfig(); }

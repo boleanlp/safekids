@@ -35,8 +35,6 @@ public class AppConfig
     public int ReadDailyCapMinutes { get; set; } = 60;
     /// Какая доля слов страницы должна совпасть, %.
     public int ReadMatchPercent { get; set; } = 60;
-    /// До скольких можно читать за время.
-    public string ReadUntil { get; set; } = "22:00";
 
     /// Сколько раз в день ребёнок может отправить родителю просьбу о времени.
     public int AsksPerDay { get; set; } = 3;

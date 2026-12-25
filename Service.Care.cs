@@ -49,9 +49,19 @@ public partial class CoreService
         lock (notices)
         {
             foreach (var chat in cfg.ParentChatIds.Where(c => c != except)) notices.Add((chat, text));
-            while (notices.Count > 40) notices.RemoveAt(0);
+            while (notices.Count > 100) notices.RemoveAt(0);
         }
         nextNoticeTry = DateTime.MinValue;
+    }
+
+    /// Отдельно от главного цикла: пока Telegram не отвечает, кнопки у ребёнка должны работать.
+    async Task NoticeLoop()
+    {
+        while (!exiting)
+        {
+            try { await FlushNotices(); } catch (Exception e) { Log.Write("notices: " + e.Message); }
+            await Task.Delay(500);
+        }
     }
 
     async Task FlushNotices()
@@ -78,7 +88,7 @@ public partial class CoreService
     static readonly TimeSpan OfflineAfter = TimeSpan.FromMinutes(5);
     DateTime shutdownUtc = DateTime.MinValue;
 
-    void CheckShutdown()
+    async Task CheckShutdown()
     {
         // Выключение отменили или это была ложная тревога: компьютер работает дальше.
         if (seen.Shutdown && shutdownUtc != DateTime.MinValue && (DateTime.UtcNow - shutdownUtc).TotalMinutes > 2 && DateTime.UtcNow - seen.LastUtc < TimeSpan.FromSeconds(60))
@@ -87,7 +97,7 @@ public partial class CoreService
             seen.Shutdown = false;
             SaveSeen();
         }
-        if (Sys.ShuttingDown) ShuttingDown().GetAwaiter().GetResult();
+        if (Sys.ShuttingDown) await ShuttingDown();
     }
 
     /// Компьютер выключается обычным образом: сразу пишем родителю, на это есть пара секунд.
@@ -99,7 +109,7 @@ public partial class CoreService
         SaveSeen();
         SaveState();
         Log.Write("computer is shutting down");
-        await NotifyParents($"🌙 Компьютер выключается ({ChildName}). Пока он выключен, я не смогу отвечать и выполнять команды.");
+        await SendNow($"🌙 Компьютер выключается ({ChildName}). Пока он выключен, я не смогу отвечать и выполнять команды.");
     }
 
     void SaveSeen()
@@ -141,7 +151,9 @@ public partial class CoreService
                 catch (Exception e) { Log.Write("missed: " + e.Message); }
             }
             SaveState();
-            batch = await bot.GetUpdates(st.TelegramOffset, 0);
+            // Связь снова пропала: сообщаем о том, что уже получили, иначе эти команды исчезнут молча.
+            try { batch = await bot.GetUpdates(st.TelegramOffset, 0); }
+            catch (Exception e) { Log.Write("missed: " + e.Message); break; }
         }
         seen.Shutdown = false;
         shutdownUtc = DateTime.MinValue;

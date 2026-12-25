@@ -143,13 +143,6 @@ public partial class CoreService
         return $"Открыто вне расписания до {Hm(until)}.";
     }
 
-    /// Минуты за чтение уже лежат в st.ReadMinutesToday, они входят в баланс автоматически.
-    string BalanceNow()
-    {
-        var nowUtc = DateTime.UtcNow;
-        return $"На сегодня осталось {LeftMinutes(nowUtc)} мин.";
-    }
-
     string HoursLockedInfo(DateTime nowUtc)
     {
         var now = Local(nowUtc);
@@ -164,7 +157,7 @@ public partial class CoreService
     }
 
     /// Один отчёт в день, после конца разрешённых часов.
-    async Task EveningReport(DateTime nowUtc)
+    void EveningReport(DateTime nowUtc)
     {
         if (!HasBot) return;
         var day = Local(nowUtc).ToString("yyyy-MM-dd");
@@ -178,7 +171,7 @@ public partial class CoreService
         if (st.ReadPagesToday > 0) text += $"\n📖 Прочитано {st.ReadPagesToday} стр., {st.ReadWordsToday} слов.";
         if (st.AsksToday > 0) text += $"\n🔔 Просьб о времени: {st.AsksToday}, одобрено {st.AsksGranted}.";
         if (ForceLocked(nowUtc)) text += "\n🔒 Сегодня был заблокирован вами.";
-        await NotifyParents(text);
+        QueueNotice(text);
     }
 
     // ---------- бот: лимит, тренировки, чтение ----------

@@ -24,8 +24,8 @@ public class EyeCare
 
     public void Toggle() { manual = !Evening; Evening = manual.Value; Apply(); }
 
-    /// Раз в секунду. true — свет переключился, экраны надо перерисовать.
-    public bool Tick(AgentStatus s)
+    /// Раз в секунду.
+    public void Tick(AgentStatus s)
     {
         bool auto = IsEvening(s);
         if (auto != lastAuto) { lastAuto = auto; manual = null; }
@@ -33,7 +33,6 @@ public class EyeCare
         Evening = now;
         // Игры и смена режима монитора сбрасывают настройку цвета, поэтому изредка повторяем.
         if (changed || (Evening && (DateTime.UtcNow - lastApply).TotalSeconds > 30)) Apply();
-        return changed;
     }
 
     void Apply()
