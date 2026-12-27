@@ -74,7 +74,7 @@ function Repair($pin) {
     for ($i = 0; $i -lt 90; $i++) { Start-Sleep 1
       $all = [System.Windows.Automation.AutomationElement]::RootElement.FindAll('Descendants', (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ClassNameProperty, '#32770')))
       foreach ($x in $all) { if ($x.Current.ProcessId -eq $id) { ($x.FindAll('Children', [System.Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name }) -join ' / '
-        $x.FindFirst('Descendants', (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'OK'))).GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke(); return } } } } -ArgumentList $p.Id
+        $x.SetFocus(); Start-Sleep 1; [System.Windows.Forms.SendKeys]::SendWait('{ENTER}'); return } } } } -ArgumentList $p.Id
   # Нажатие пробелом: вызов кнопки напрямую ждал бы, пока закроют следующее окно.
   $w.SetFocus(); $b.SetFocus(); Start-Sleep 1; [System.Windows.Forms.SendKeys]::SendWait(' ')
   Wait-Job $job -Timeout 100 | Out-Null; "  ответ программы: " + (Receive-Job $job)
