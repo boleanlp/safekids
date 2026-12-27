@@ -99,6 +99,28 @@ Invoke-WebRequest "$dl/v0.6.0/SafeKids.exe" -OutFile "$tmp\Скачанный Sa
 Start-Process $exe '--post-update 0.5.0' -Wait
 Check '0.5.1 работает' (Wait-For { (Status).Version -eq '0.5.1' -and (Fresh) } 90)
 Check 'бот 0.5.1 отвечает' (BotAnswers)
+if ($Case -like 'locked*') {
+  "--- /update, а скачанный файл в этот момент держит открытым другая программа (например, антивирус)"
+  $hold = Start-Job { for ($i = 0; $i -lt 24000; $i++) { try { $f = [IO.File]::Open('C:\Program Files\SafeKids\SafeKids.new', 'Open', 'Read', 'Read'); Start-Sleep 45; $f.Close(); return 'держал файл 45 секунд' } catch { Start-Sleep -Milliseconds 10 } } }
+  Start-Sleep 4; Forget; Say '/update'
+  Wait-Job $hold -Timeout 240 | Out-Null; "  $(Receive-Job $hold)"; Start-Sleep 5
+  "  в папке:"; Get-ChildItem $inst | ForEach-Object { "    $($_.Name) $($_.Length)" }
+  "  файл stop остался: $(Test-Path "$data\stop")"
+  "  сообщения родителю после /update:"; Get-Content "$tmp\calls.txt" -Encoding utf8 | Where-Object { $_ -like 'sendMessage*' }
+  Check 'получилось как на компьютере ребёнка: SafeKids.exe нет, .new и .old есть' (-not (Test-Path $exe) -and (Test-Path "$inst\SafeKids.new") -and (Test-Path "$inst\SafeKids.old"))
+  KillAll
+  if (Test-Path $exe) { Move-Item $exe "$inst\SafeKids.old" -Force }
+  if (-not (Test-Path "$inst\SafeKids.new")) { Copy-Item "$tmp\Скачанный SafeKids.exe" "$inst\SafeKids.new" }
+  if ($Case -eq 'locked-stop') { Set-Content "$data\stop" 'stop'; (Get-Item "$data\stop").LastWriteTimeUtc = (Get-Date).ToUniversalTime().AddDays(-2) }
+  "--- родитель переименовывает SafeKids.new в SafeKids.exe"
+  $t = Get-Date; Rename-Item "$inst\SafeKids.new" 'SafeKids.exe'
+  Check 'программа поднялась сама' (Wait-For { (Core) -and (Fresh) -and (Status).Version -eq '0.6.0' } 900)
+  "  через $([int]((Get-Date) - $t).TotalSeconds) с"
+  Check 'экран ребёнка открыт' (Wait-For { Agent } 60)
+  Check 'бот отвечает' (BotAnswers)
+  Check 'настройки, PIN, бот и место в книге те же' (Same)
+  return
+}
 if ($Case -eq 'blocked') {
   "--- /update, но новому файлу запрещён запуск (как при блокировке антивирусом)"
   icacls $exe /inheritance:d | Out-Null
