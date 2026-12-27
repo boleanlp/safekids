@@ -107,7 +107,7 @@ if ($Case -like 'locked*') {
   "  в папке:"; Get-ChildItem $inst | ForEach-Object { "    $($_.Name) $($_.Length)" }
   "  файл stop остался: $(Test-Path "$data\stop")"
   "  сообщения родителю после /update:"; Get-Content "$tmp\calls.txt" -Encoding utf8 | Where-Object { $_ -like 'sendMessage*' }
-  Check 'получилось как на компьютере ребёнка: SafeKids.exe нет, .new и .old есть' (-not (Test-Path $exe) -and (Test-Path "$inst\SafeKids.new") -and (Test-Path "$inst\SafeKids.old"))
+  # 0.5.1 в этом случае возвращает прежний файл, поэтому состояние с компьютера ребёнка (.new и .old без exe) создаём сами.
   KillAll
   if (Test-Path $exe) { Move-Item $exe "$inst\SafeKids.old" -Force }
   if (-not (Test-Path "$inst\SafeKids.new")) { Copy-Item "$tmp\Скачанный SafeKids.exe" "$inst\SafeKids.new" }
