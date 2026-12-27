@@ -1,0 +1,31 @@
+# Проверяет Защитником Windows уже выпущенные файлы. Ничего не собирает и не публикует.
+name: Defender
+
+on:
+  push:
+    branches: ['claude/project-thread-ai0pjf']
+    paths: ['.github/workflows/defender.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - shell: pwsh
+        run: |
+          $mp = (Get-ChildItem 'C:\ProgramData\Microsoft\Windows Defender\Platform\*\MpCmdRun.exe' -ErrorAction SilentlyContinue | Select-Object -Last 1).FullName
+          if (-not $mp) { $mp = 'C:\Program Files\Windows Defender\MpCmdRun.exe' }
+          Start-Service WinDefend -ErrorAction SilentlyContinue
+          & $mp -SignatureUpdate
+          Get-MpComputerStatus | Format-List AMServiceEnabled, RealTimeProtectionEnabled, AntivirusSignatureVersion, AntivirusSignatureLastUpdated
+          New-Item -ItemType Directory C:\scan | Out-Null
+          foreach ($v in '0.5.1', '0.6.0') {
+            Invoke-WebRequest "https://github.com/boleanlp/safekids/releases/download/v$v/SafeKids.exe" -OutFile "C:\scan\SafeKids-$v.exe"
+            "=== $v"
+            & $mp -Scan -ScanType 3 -File "C:\scan\SafeKids-$v.exe" -DisableRemediation
+            "exit $LASTEXITCODE"
+          }
+          exit 0
