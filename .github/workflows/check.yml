@@ -4,6 +4,7 @@ name: Check
 on:
   push:
     branches: ['claude/project-thread-ai0pjf']
+    paths-ignore: ['tests/repair.ps1', '.github/workflows/**']
 
 permissions:
   contents: read

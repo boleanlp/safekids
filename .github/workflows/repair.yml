@@ -1,0 +1,23 @@
+# Разбор отказа на выпущенных версиях: ничего не собирает и не публикует.
+name: Repair
+
+on:
+  push:
+    branches: ['claude/project-thread-ai0pjf']
+    paths: ['tests/repair.ps1', '.github/workflows/repair.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  repair:
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [time, exe, config]
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        run: ./tests/repair.ps1 -Case ${{ matrix.case }}
