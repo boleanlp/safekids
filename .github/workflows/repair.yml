@@ -1,0 +1,21 @@
+# Разбор отказа на выпущенных версиях: ничего не собирает и не публикует. Запускается вручную.
+# Случаи exe и blocked не включены: в них сам сценарий не умеет закрыть окно ответа после «Сохранить».
+name: Repair
+
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  repair:
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [config, locked, locked-stop]
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        run: ./tests/repair.ps1 -Case ${{ matrix.case }}

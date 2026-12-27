@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Проверка службы без Windows: cd tests/core, затем dotnet run
+       Данные лежат в /usr/share/SafeKids (нужны права root), вместо Telegram — свой сервер внутри проверки. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <RootNamespace>SafeKids</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../Core.cs;../../Reading.cs;../../Schedule.cs;../../Telegram.cs;../../Service*.cs" />
+  </ItemGroup>
+</Project>

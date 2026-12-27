@@ -11,7 +11,7 @@ public class PinPrompt : Form
     PinPrompt(AppConfig cfg, string action)
     {
         this.cfg = cfg;
-        Text = "SafeKids";
+        Text = App.Title;
         Font = new Font("Segoe UI", 10);
         StartPosition = FormStartPosition.CenterScreen;
         FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -47,7 +47,7 @@ public class PinPrompt : Form
         Log.Write("settings: wrong pin");
         if (failures >= 3)
         {
-            Notify(cfg, $"⚠️ На компьютере 3 раза ввели неверный PIN при попытке открыть настройки SafeKids (учётная запись {Environment.UserName}).");
+            Notify(cfg, $"⚠️ На компьютере 3 раза ввели неверный PIN при попытке открыть настройки Kids Time Control (учётная запись {Environment.UserName}).");
             DialogResult = DialogResult.Cancel;
             Close();
             return;
@@ -64,7 +64,7 @@ public class PinPrompt : Form
         using var f = new PinPrompt(cfg, action);
         if (f.ShowDialog() != DialogResult.OK) return false;
         Log.Write("settings opened with pin");
-        Notify(cfg, $"⚙️ Открыты настройки SafeKids (учётная запись {Environment.UserName}). Если это были не вы — смените PIN командой /pin.");
+        Notify(cfg, $"⚙️ Открыты настройки Kids Time Control (учётная запись {Environment.UserName}). Если это были не вы — смените PIN командой /pin.");
         return true;
     }
 

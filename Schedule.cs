@@ -52,7 +52,7 @@ public class Schedule
         return s;
     }
 
-    static List<int> ParseDays(string text, out string error)
+    public static List<int> ParseDays(string text, out string error)
     {
         error = null;
         var res = new List<int>();
@@ -145,6 +145,30 @@ public class Schedule
         return parts.Count == 0 ? "пн-вс закрыто" : string.Join("; ", parts);
     }
 
+    /// Часы минус закрытые отрезки (тренировки).
+    public Schedule Minus(Schedule closed)
+    {
+        var r = new Schedule();
+        for (int d = 0; d < 7; d++)
+            foreach (var w in Days[d])
+            {
+                var parts = new List<(int, int)> { w };
+                foreach (var c in closed.Days[d])
+                    parts = parts.SelectMany(p => c.end <= p.Item1 || c.start >= p.Item2
+                        ? new[] { p }
+                        : new[] { (p.Item1, c.start), (c.end, p.Item2) }.Where(x => x.Item2 > x.Item1).ToArray()).ToList();
+                r.Days[d].AddRange(parts);
+            }
+        foreach (var d in r.Days) d.Sort();
+        return r;
+    }
+
+    /// Сумма разрешённых минут в день.
+    public int Total(int d) => Days[d].Sum(w => w.end - w.start);
+
+    /// Конец последнего отрезка дня (минуты) или -1.
+    public int LastEnd(int d) => Days[d].Count == 0 ? -1 : Days[d].Max(w => w.end);
+
     public Schedule Clone()
     {
         var c = new Schedule();
@@ -189,5 +213,24 @@ public class Schedule
         if (target.Date == now.Date.AddDays(1)) return $"завтра в {target:HH:mm}";
         string[] acc = { "в понедельник", "во вторник", "в среду", "в четверг", "в пятницу", "в субботу", "в воскресенье" };
         return $"{acc[DayIndex(target.DayOfWeek)]} в {target:HH:mm}";
+    }
+}
+
+/// Предупреждения «осталось 5 минут» и «осталась 1 минута»: каждое один раз.
+public class TimeWarning
+{
+    DateTime until;
+    bool five, one;
+
+    /// Текст, если предупреждать пора; иначе null.
+    public string Next(DateTime untilUtc, DateTime nowUtc, string untilText)
+    {
+        var left = (untilUtc - nowUtc).TotalMinutes;
+        // Пока идёт время, расчётный конец каждую секунду сдвигается на доли секунды: это то же самое время.
+        // Начинаем сначала, только если его заметно прибавили или убавили.
+        if (Math.Abs((untilUtc - until).TotalMinutes) > 1) { until = untilUtc; five = left <= 5; one = left <= 1; }
+        if (!one && left <= 1) { five = one = true; return "Осталась 1 минута! Сохрани игру или работу."; }
+        if (!five && left <= 5) { five = true; return $"Осталось 5 минут (до {untilText})"; }
+        return null;
     }
 }
