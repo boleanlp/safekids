@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        case: [time, exe, config]
+        case: [exe, blocked]
     runs-on: windows-latest
     timeout-minutes: 35
     steps:

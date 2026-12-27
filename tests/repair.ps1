@@ -75,7 +75,8 @@ function Repair($pin) {
       $all = [System.Windows.Automation.AutomationElement]::RootElement.FindAll('Descendants', (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ClassNameProperty, '#32770')))
       foreach ($x in $all) { if ($x.Current.ProcessId -eq $id) { ($x.FindAll('Children', [System.Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name }) -join ' / '
         $x.FindFirst('Descendants', (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'OK'))).GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke(); return } } } } -ArgumentList $p.Id
-  Press $b
+  # Нажатие пробелом: вызов кнопки напрямую ждал бы, пока закроют следующее окно.
+  $w.SetFocus(); $b.SetFocus(); Start-Sleep 1; [System.Windows.Forms.SendKeys]::SendWait(' ')
   Wait-Job $job -Timeout 100 | Out-Null; "  ответ программы: " + (Receive-Job $job)
   Wait-For { $p.HasExited } 15 | Out-Null; if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
 }
@@ -98,6 +99,22 @@ Invoke-WebRequest "$dl/v0.6.0/SafeKids.exe" -OutFile "$tmp\Скачанный Sa
 Start-Process $exe '--post-update 0.5.0' -Wait
 Check '0.5.1 работает' (Wait-For { (Status).Version -eq '0.5.1' -and (Fresh) } 90)
 Check 'бот 0.5.1 отвечает' (BotAnswers)
+if ($Case -eq 'blocked') {
+  "--- /update, но новому файлу запрещён запуск (как при блокировке антивирусом)"
+  icacls $exe /inheritance:d | Out-Null
+  icacls $inst /deny '*S-1-5-18:(OI)(IO)(X)' | Out-Null
+  Forget; Say '/update'
+  Check 'файл заменён на 0.6.0' (Wait-For { (Get-Item $exe).VersionInfo.FileVersion -like '0.6.0*' } 240)
+  Start-Sleep 90
+  Check 'служба не работает, бот молчит' ((Dead) -and -not (BotAnswers 20))
+  "  сообщения родителю после /update:"; Get-Content "$tmp\calls.txt" -Encoding utf8 | Where-Object { $_ -like 'sendMessage*' }
+  "  в папке:"; Get-ChildItem $inst | ForEach-Object { "    $($_.Name) $($_.Length)" }
+  icacls $inst /remove:d '*S-1-5-18' | Out-Null; KillAll; Remove-Item $exe
+  Repair '4826'
+  Check 'после «Сохранить» работает' ((Wait-For { (Core) -and (Fresh) } 90) -and (BotAnswers 60) -and (Wait-For { Agent } 60))
+  Check 'настройки, PIN, бот и место в книге те же' (Same)
+  return
+}
 "--- /update через бота, скачивание с GitHub"
 Forget; Say '/update'
 Check 'обновилась до 0.6.0' (Wait-For { (Status).Version -eq '0.6.0' -and (Fresh) } 240)
