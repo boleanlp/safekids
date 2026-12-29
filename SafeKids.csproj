@@ -7,7 +7,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>SafeKids</RootNamespace>
     <AssemblyName>SafeKids</AssemblyName>
-    <Version>0.6.0</Version>
+    <Version>0.6.1</Version>
     <AssemblyTitle>Kids Time Control</AssemblyTitle>
     <Product>Kids Time Control</Product>
     <Description>Kids Time Control</Description>
@@ -31,7 +31,7 @@
   </PropertyGroup>
   <ItemGroup>
     <!-- Проверки собираются отдельно: см. tests/core -->
-    <Compile Remove="tests/**" />
+    <Compile Remove="tests/**;native/**" />
   </ItemGroup>
   <ItemGroup>
     <TrimmerRootAssembly Include="SafeKids" />
@@ -47,6 +47,8 @@
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="app.ico" LogicalName="app.ico" />
+    <!-- Распознавание речи TinyASR: собирается из native/tinyasr (build.sh). -->
+    <EmbeddedResource Include="native\tinyasr.dll" LogicalName="tinyasr.dll" />
     <EmbeddedResource Include="fonts\*.ttf" LogicalName="font.%(Filename)" />
     <FrameworkReference Include="Microsoft.WindowsDesktop.App.WindowsForms" />
     <Using Include="System.Windows.Forms" />

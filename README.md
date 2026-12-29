@@ -10,6 +10,8 @@
 
 Прежнее название — SafeKids: оно осталось у репозитория, файла `SafeKids.exe`, папок и задач Windows, чтобы установленные версии могли обновиться и не потеряли настройки.
 
-Проверки: `tests/core` (служба без Windows) и `tests/windows.ps1` (обновление и экраны на Windows, запускается в GitHub Actions).
+Проверки: `tests/core` (служба без Windows) и `tests/windows.ps1` (обновление и экраны на Windows, запускается в GitHub Actions), `tests/rescue.ps1` (обновление с 0.6.0, распознавание речи, спасательная копия).
+
+Распознавание речи: TinyASR (Apache 2.0, github.com/dkaraush/tinyasr), обёртка и сборка в `native/tinyasr`; запасное — Vosk.
 
 Шрифты Nunito и Literata — по лицензии SIL OFL, тексты в папке `fonts`.

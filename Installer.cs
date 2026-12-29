@@ -16,7 +16,7 @@ public static class Installer
         return new WindowsPrincipal(id).IsInRole(WindowsBuiltInRole.Administrator);
     }
 
-    public static bool IsInstalled => File.Exists(Paths.ConfigFile) || File.Exists(Paths.OldConfigFile);
+    public static bool IsInstalled => Store.Recover<AppConfig>(Paths.ConfigFile) || File.Exists(Paths.OldConfigFile);
 
     const string SYSTEM = "*S-1-5-18", ADMINS = "*S-1-5-32-544", USERS = "*S-1-5-32-545";
 
@@ -149,10 +149,12 @@ public static class Installer
         CreateTask(CoreTaskName, CoreTaskXml(), "службы");
         CreateTask(TaskName, TaskXml(), "автозапуска");
         CreateTask(Updater.TaskName, Updater.TaskXml(), "обновлений");
+        try { Rescue.Keep(); CreateTask(Rescue.TaskName, Rescue.TaskXml(), "спасательной копии"); }
+        catch (Exception e) { Log.Write("rescue: " + e.Message); } // без неё программа тоже работает
     }
 
-    /// Все три задачи на месте и включены.
-    public static bool TasksHealthy() => new[] { CoreTaskName, TaskName, Updater.TaskName }.All(name =>
+    /// Все задачи на месте и включены.
+    public static bool TasksHealthy() => new[] { CoreTaskName, TaskName, Updater.TaskName, Rescue.TaskName }.All(name =>
     {
         var (code, xml) = Sys.Run("schtasks", $"/Query /TN {name} /XML", quiet: true);
         int settings = xml.IndexOf("<Settings>", StringComparison.Ordinal);
@@ -170,6 +172,8 @@ public static class Installer
 
     public static void Uninstall()
     {
+        Sys.Run("schtasks", $"/Delete /TN {Rescue.TaskName} /F"); // первой, иначе вернёт удалённое
+        Rescue.Stop();
         Sys.Run("schtasks", $"/Delete /TN {CoreTaskName} /F");
         Sys.Run("schtasks", $"/Delete /TN {TaskName} /F");
         Sys.Run("schtasks", $"/Delete /TN {Updater.TaskName} /F");

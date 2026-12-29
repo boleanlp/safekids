@@ -1,0 +1,21 @@
+# Обёртка над TinyASR (https://github.com/dkaraush/tinyasr, Apache 2.0) для программы ребёнка.
+# Сборка: см. build.sh. Готовая библиотека лежит рядом: ../tinyasr.dll
+[package]
+name = "ktc_asr"
+version = "1.0.0"
+edition = "2024"
+license = "Apache-2.0"
+
+[lib]
+name = "ktc_asr"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+tinyasr = { git = "https://github.com/dkaraush/tinyasr", rev = "c2e03f26442ab2e4b9e14c3919a85eede2f86d84" }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "unwind"
+strip = true

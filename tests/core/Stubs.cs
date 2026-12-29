@@ -11,3 +11,5 @@ public static class Sys
     public static string ChildLog(string user) => Path.Combine(Paths.DataDir, "child-log.txt");
 }
 public static class VoskNative { public static bool Ready = true; public static Task Download() => Task.CompletedTask; }
+public static class TinyNative { public static bool Ready = true; public static Task Download() => Task.CompletedTask; }
+public static class Rescue { public static void Keep(bool refresh = false) { } }

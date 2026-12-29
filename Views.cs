@@ -223,6 +223,9 @@ public class ReadView : View
     public bool[] Matched = Array.Empty<bool>();
     public float Size = 32, Progress, Level;
     public bool NextEnabled;
+    public string NextText = "Готово, дальше";
+    /// Слово, до которого дошёл ребёнок: за ним и прокручивается страница.
+    public int Place = -1;
     public Action Finish, Smaller, Larger, ToggleEvening, Next;
     public RectangleF MicArea;
 
@@ -230,13 +233,13 @@ public class ReadView : View
     List<Piece> pieces = new();
     (string, float, float) layoutKey;
     float contentH, viewH, scroll, scrollTo;
-    int lastRead = -1;
+    int lastPlace = -1;
     float LineH => (float)Math.Round(Size * 1.62f);
 
     public bool Animating => Math.Abs(scrollTo - scroll) > 0.5f;
     public void Animate() => scroll = Math.Abs(scrollTo - scroll) < 1 ? scrollTo : scroll + (scrollTo - scroll) * 0.22f;
 
-    public void Reset() { scroll = scrollTo = 0; lastRead = -1; }
+    public void Reset() { scroll = scrollTo = 0; lastPlace = Place = -1; }
 
     public override bool Wheel(float delta)
     {
@@ -250,6 +253,7 @@ public class ReadView : View
     void Layout(Painter p, float width)
     {
         if (layoutKey == (Text, Size, width)) return;
+        if (layoutKey.Item1 == Text) lastPlace = -1; // сменили размер букв: находим место чтения заново
         layoutKey = (Text, Size, width);
         pieces = new List<Piece>();
         float x = 0, y = 0, space = p.Width(" ", Fonts.Read, Size);
@@ -299,13 +303,13 @@ public class ReadView : View
         float tw = Math.Min(860, w - 96), tx = (p.W - tw) / 2;
         Layout(p, tw);
 
-        // Следим за чтением: строка с последним услышанным словом остаётся в верхней половине.
-        int last = Array.FindLastIndex(Matched, v => v);
-        if (last != lastRead)
+        // Следим за чтением: двигаем страницу, только когда строка уходит из верхней половины экрана.
+        if (Place != lastPlace)
         {
-            lastRead = last;
-            var piece = last < 0 ? null : pieces.FirstOrDefault(q => q.Word == last);
-            if (piece != null) scrollTo = piece.Y - viewH * 0.4f;
+            lastPlace = Place;
+            var piece = pieces.FirstOrDefault(q => q.Word == Place);
+            float at = piece == null ? 0 : piece.Y - scrollTo;
+            if (piece != null && (at < viewH * 0.08f || at + LineH > viewH * 0.55f)) scrollTo = piece.Y - viewH * 0.3f;
         }
         scrollTo = Math.Clamp(scrollTo, 0, Math.Max(0, contentH - viewH));
         scroll = Math.Clamp(scroll, 0, Math.Max(0, contentH - viewH));
@@ -340,7 +344,7 @@ public class ReadView : View
         else p.Para(Note, bx, footY - 8, bw, Fonts.Heavy, 16, 21, t.Ink, maxLines: 2);
         p.Fill(new RectangleF(bx, footY + 42, bw, 12), 6, t.Track);
         if (Progress > 0) p.Fill(new RectangleF(bx, footY + 42, Math.Max(12, bw * Math.Min(1, Progress)), 12), 6, t.Ok);
-        p.TextButton("next", new RectangleF(right - nw, footY, nw, 64), Look.Main, "Готово, дальше", 20, Next, NextEnabled);
+        p.TextButton("next", new RectangleF(right - nw, footY, nw, 64), Look.Main, NextText, NextText.Length > 15 ? 18 : 20, Next, NextEnabled);
     }
 }
 

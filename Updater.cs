@@ -74,7 +74,7 @@ public static class Updater
     /// Присмотр за службой (раз в 10 минут). Если она не работает и не поднялась сама — запускаем заново.
     static void Guard()
     {
-        if (!File.Exists(Paths.ConfigFile)) return;
+        if (!Store.Recover<AppConfig>(Paths.ConfigFile)) return;
         // Флаг «stop» живёт несколько секунд во время установки. Если он остался надолго, блокировка не работает.
         if (File.Exists(Paths.StopFile) && DateTime.UtcNow - File.GetLastWriteTimeUtc(Paths.StopFile) > TimeSpan.FromMinutes(15))
         {
@@ -93,7 +93,7 @@ public static class Updater
             : $"❗ {App.Title} на компьютере не работает и не запускается. Блокировка сейчас может не действовать.");
     }
 
-    static bool CoreRunning()
+    public static bool CoreRunning()
     {
         try
         {
@@ -283,7 +283,7 @@ public static class Updater
         Installer.StartAll();
     }
 
-    static void NotifyParents(string text)
+    public static void NotifyParents(string text)
     {
         try
         {

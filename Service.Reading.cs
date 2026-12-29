@@ -22,53 +22,36 @@ public partial class CoreService
 
     // ---------- модель распознавания ----------
 
+    static bool VoskReady => VoskNative.Ready && ReadingPaths.ModelReady;
+    /// Хватает одного распознавания: TinyASR основное, Vosk запасное.
+    static bool SpeechReady => TinyNative.Ready || VoskReady;
+
     async Task ModelLoop()
     {
+        bool placed = false; // библиотеку TinyASR из новой версии программы кладём один раз за запуск
         while (!exiting)
         {
-            if (cfg.ReadingEnabled && !VoskNative.Ready)
+            if (!cfg.ReadingEnabled || (placed && TinyNative.Ready && VoskReady)) { await Task.Delay(TimeSpan.FromMinutes(1)); continue; }
+            SetModelNote(SpeechReady ? "" : "Готовлю распознавание речи (скачивается около 35 МБ)…");
+            bool ok = await Fetch("tinyasr", TinyNative.Download);
+            placed |= ok;
+            SetModelNote(SpeechReady ? "" : "Готовлю запасное распознавание речи (скачивается около 60 МБ)…");
+            ok &= await Fetch("vosk", async () =>
             {
-                try
-                {
-                    modelNote = "Готовлю распознавание речи (скачивается ~13 МБ)…";
-                    lastStatusKey = "";
-                    await VoskNative.Download();
-                    modelNote = "";
-                    lastStatusKey = "";
-                    Log.Write("vosk libraries ready");
-                }
-                catch (Exception e)
-                {
-                    Log.Write("vosk download: " + e.Message);
-                    modelNote = "Не удалось скачать распознавание речи. Проверьте интернет, попробую ещё раз позже.";
-                    lastStatusKey = "";
-                    await Task.Delay(TimeSpan.FromMinutes(20));
-                    continue;
-                }
-            }
-            if (cfg.ReadingEnabled && !ReadingPaths.ModelReady)
-            {
-                try
-                {
-                    modelNote = "Готовлю распознавание речи (скачивается ~45 МБ)…";
-                    lastStatusKey = "";
-                    await DownloadModel();
-                    modelNote = "";
-                    lastStatusKey = "";
-                    Log.Write("speech model ready");
-                    continue;
-                }
-                catch (Exception e)
-                {
-                    Log.Write("model download: " + e.Message);
-                    modelNote = "Не удалось скачать распознавание речи. Проверьте интернет, попробую ещё раз позже.";
-                    lastStatusKey = "";
-                    await Task.Delay(TimeSpan.FromMinutes(20));
-                    continue;
-                }
-            }
-            await Task.Delay(TimeSpan.FromMinutes(1));
+                await VoskNative.Download();
+                if (!ReadingPaths.ModelReady) await DownloadModel();
+            });
+            SetModelNote(SpeechReady ? "" : "Не удалось скачать распознавание речи. Проверьте интернет, попробую ещё раз позже.");
+            if (!ok) await Task.Delay(TimeSpan.FromMinutes(20));
         }
+    }
+
+    void SetModelNote(string text) { modelNote = text; lastStatusKey = ""; }
+
+    static async Task<bool> Fetch(string what, Func<Task> download)
+    {
+        try { await download(); Log.Write(what + " ready"); return true; }
+        catch (Exception e) { Log.Write($"{what} download: {e.Message}"); return false; }
     }
 
     static async Task DownloadModel()
@@ -112,9 +95,7 @@ public partial class CoreService
     string ReadingBlocker()
     {
         if (!cfg.ReadingEnabled) return "Чтение за время выключено родителем.";
-        if (!VoskNative.Ready) return modelNote.Length > 0 ? modelNote : "Готовлю распознавание речи…";
-        if (!ReadingPaths.ModelReady) return modelNote.Length > 0 ? modelNote : "Готовлю распознавание речи…";
-        if (st.ForceLockUntilUtc > DateTime.UtcNow) return "Сегодня чтение закрыто родителем.";
+        if (!SpeechReady) return modelNote.Length > 0 ? modelNote : "Готовлю распознавание речи…";
         if (HoursEndTodayUtc(DateTime.UtcNow) is not DateTime end) return "Сегодня компьютер по расписанию закрыт, читать за время нельзя.";
         if (DateTime.UtcNow >= end) return $"Читать за время можно до {UntilText}. Приходи завтра!";
         if (books.Count == 0) return "Книг пока нет. Родитель может прислать книгу через Telegram-бот.";
@@ -146,7 +127,7 @@ public partial class CoreService
 
     // ---------- страница от ребёнка ----------
 
-    void Answer(string user, InboxRequest req, bool ok, string text)
+    void Answer(string user, InboxRequest req, bool? ok, string text)
     {
         events.Add(new AgentEvent { Id = ++eventId, User = user, Text = text, Book = req.Book, Page = req.Page, Ok = ok });
         if (events.Count > 30) events.RemoveAt(0);
@@ -171,9 +152,9 @@ public partial class CoreService
 
         var heard = (req.Words ?? new()).Take(3000).ToList();
         var pageWords = Words.Of(book.Pages[req.Page]);
-        var m = Words.Match(pageWords, heard.Select(w => Words.Norm(w.W ?? "")).ToList());
-        int matched = m.Count(v => v);
-        int pct = pageWords.Count == 0 ? 0 : 100 * matched / pageWords.Count;
+        var m = ReadMatch.Find(pageWords, heard.SelectMany(w => Words.Heard(w.W)).ToList(), book.Names);
+        int pct = m.Percent;
+        LogHeard(req, info, m, pageWords, heard);
         if (pct < cfg.ReadMatchPercent)
         {
             Answer(req.User, req, false, $"Страница не засчитана: я разобрал только {pct}% слов. Прочитай её ещё раз, громко и чётко.");
@@ -189,11 +170,17 @@ public partial class CoreService
             return;
         }
 
+        Credit(req, info, book, pageWords.Count, $"{pct}%, {wpm:0} wpm");
+    }
+
+    /// Засчитывает страницу: место в книге и минуты.
+    void Credit(InboxRequest req, BookInfo info, Book book, int count, string how)
+    {
         lastReadUtc = DateTime.UtcNow;
         SetProgress(info, req.Page + 1, save: false);
         st.ReadPagesToday++;
-        st.ReadWordsToday += pageWords.Count;
-        st.ReadBank += pageWords.Count;
+        st.ReadWordsToday += count;
+        st.ReadBank += count;
         int earned = 0;
         int unit = Math.Max(20, cfg.ReadWordsPerUnit);
         while (st.ReadBank >= unit && st.ReadMinutesToday + earned < cfg.ReadDailyCapMinutes)
@@ -204,7 +191,7 @@ public partial class CoreService
         st.ReadMinutesToday += earned;
         if (st.ReadMinutesToday >= cfg.ReadDailyCapMinutes) st.ReadBank = 0;
         SaveState();
-        Log.Write($"reading: {req.User} page {req.Page + 1} of {info.Title}: {pct}%, {wpm:0} wpm, +{earned} min");
+        Log.Write($"reading: {req.User} page {req.Page + 1} of {info.Title}: {how}, +{earned} min");
 
         if (earned == 0)
         {
@@ -218,9 +205,95 @@ public partial class CoreService
             return;
         }
         // Минуты уже в st.ReadMinutesToday: это часть общего баланса (Service.Time.cs).
-        Answer(req.User, req, true, $"Страница засчитана, +{earned} мин! На сегодня осталось {LeftMinutes(DateTime.UtcNow)} мин.");
+        bool locked = ForceLocked(DateTime.UtcNow);
+        Answer(req.User, req, true, locked ? $"Страница засчитана, +{earned} мин! Они пригодятся, если родитель сегодня снимет блокировку."
+            : $"Страница засчитана, +{earned} мин! На сегодня осталось {LeftMinutes(DateTime.UtcNow)} мин.");
         QueueNotice($"📖 {req.User} читает «{info.Title}» (стр. {req.Page + 1} из {book.Pages.Count}): +{earned} мин.\n" +
-                            $"Сегодня за чтение: {st.ReadMinutesToday} из {cfg.ReadDailyCapMinutes} мин, {st.ReadPagesToday} стр., {st.ReadWordsToday} слов.");
+                            $"Сегодня за чтение: {st.ReadMinutesToday} из {cfg.ReadDailyCapMinutes} мин, {st.ReadPagesToday} стр., {st.ReadWordsToday} слов." +
+                            (locked ? "\n🔒 Компьютер заблокирован: этими минутами можно будет воспользоваться, только если вы сегодня снимете блокировку." : ""));
+    }
+
+    /// Что услышала программа: по журналу (/log) видно, каких слов не хватило и почему.
+    static void LogHeard(InboxRequest req, BookInfo info, ReadMatch.Result m, List<string> page, List<RecWord> heard)
+    {
+        static string Cut(string s) => s.Length <= 1500 ? s : s[..1500] + "…";
+        Log.Write($"heard ({(req.Engine is "tiny" or "vosk" ? req.Engine : "?")}) page {req.Page + 1} of {info.Title}, {m.Got}/{m.Need} words\r\n" +
+                  $"    missing: {Cut(string.Join(' ', page.Where((_, i) => !m.Read[i])))}\r\n" +
+                  $"    heard: {Cut(string.Join(' ', heard.Select(w => (w.W ?? "").Replace('\r', ' ').Replace('\n', ' '))))}");
+    }
+
+    // ---------- страница, которую программа не разобрала ----------
+
+    const int PageAsksPerDay = 10;
+    readonly Dictionary<int, InboxRequest> pageAsks = new();
+    DateTime lastPageAsk = DateTime.MinValue;
+    string pageAskDay = "";
+    int pageAsksToday;
+
+    /// ask = false: ребёнок просто ушёл со страницы, только записываем услышанное.
+    async Task HandlePageAsk(InboxRequest req, bool ask)
+    {
+        RollDay(DateTime.UtcNow);
+        var info = books.FirstOrDefault(b => b.Id == req.Book);
+        if (info == null) return;
+        Book book;
+        try { book = Book.Load(info.Id); } catch (Exception e) { Log.Write("book load: " + e.Message); return; }
+        if (req.Page < 0 || req.Page >= book.Pages.Count) return;
+        var heard = (req.Words ?? new()).Take(3000).ToList();
+        var pageWords = Words.Of(book.Pages[req.Page]);
+        var m = ReadMatch.Find(pageWords, heard.SelectMany(w => Words.Heard(w.W)).ToList(), book.Names);
+        LogHeard(req, info, m, pageWords, heard);
+        if (!ask) return;
+
+        if (ReadingBlocker() is string blocker) { Answer(req.User, req, false, blocker); return; }
+        int progress = st.BookProgress.TryGetValue(info.Id, out var p) ? p : 0;
+        if (req.Page < progress) { Answer(req.User, req, true, "Эта страница уже засчитана раньше, читай дальше."); return; }
+        if (!HasBot) { Answer(req.User, req, false, "Telegram-бот не подключён. Прочитай страницу ещё раз."); return; }
+        if (pageAsks.Values.Any(q => q.Book == req.Book && q.Page == req.Page && q.User == req.User)) { Answer(req.User, req, null, "Просьба уже у родителя."); return; }
+        if (pageAskDay != st.Day) { pageAskDay = st.Day; pageAsksToday = 0; }
+        if (pageAsksToday >= PageAsksPerDay || (DateTime.UtcNow - lastPageAsk).TotalSeconds < 30)
+        { Answer(req.User, req, false, pageAsksToday >= PageAsksPerDay ? "Сегодня уже много таких просьб. Прочитай страницу ещё раз." : "Подожди полминуты и попроси снова."); return; }
+        lastPageAsk = DateTime.UtcNow;
+
+        int id = ++requestCounter;
+        var kb = new { inline_keyboard = new[] { new[] { Tg.Btn("✅ Засчитать", $"pg:y:{id}"), Tg.Btn("❌ Прочитать ещё раз", $"pg:n:{id}") } } };
+        var text = $"📖 {req.User} просит засчитать стр. {req.Page + 1} из {book.Pages.Count}, «{info.Title}». " +
+                   $"Страницу читали дольше обычного, но программа разобрала только {m.Percent}% слов (нужно {cfg.ReadMatchPercent}%).\n" +
+                   $"Начало страницы: «{Short(book.Pages[req.Page])}»\n\nЧто услышала программа, можно посмотреть в /log.";
+        if (!await SendNow(text, kb)) { Answer(req.User, req, false, "Не получилось отправить. Проверь интернет."); return; }
+        pageAsksToday++;
+        req.Words = null;
+        pageAsks[id] = req;
+        Answer(req.User, req, null, "Отправлено родителю. Подожди ответа или прочитай ещё раз.");
+    }
+
+    async Task PageAskCallback(long chat, long msgId, string cqId, string original, string[] p)
+    {
+        if (p.Length != 3 || !int.TryParse(p[2], out int id) || !pageAsks.Remove(id, out var req))
+        {
+            await tg.Answer(cqId, "Эта просьба уже неактуальна");
+            await tg.Edit(chat, msgId, original + "\n(просьба уже неактуальна)");
+            return;
+        }
+        RollDay(DateTime.UtcNow);
+        var info = books.FirstOrDefault(b => b.Id == req.Book);
+        int progress = info != null && st.BookProgress.TryGetValue(info.Id, out var v) ? v : 0;
+        string result;
+        if (info == null) result = "Этой книги больше нет.";
+        else if (req.Page < progress) result = "Страница уже засчитана: ребёнок прочитал её ещё раз.";
+        else if (p[1] == "y")
+        {
+            var book = Book.Load(info.Id);
+            Credit(req, info, book, Words.Of(book.Pages[req.Page]).Count, "approved by parent");
+            result = "✅ Засчитано.";
+        }
+        else
+        {
+            Answer(req.User, req, false, "Родитель просит прочитать страницу ещё раз.");
+            result = "❌ Попросил прочитать ещё раз.";
+        }
+        await tg.Answer(cqId, "Готово");
+        await tg.Edit(chat, msgId, $"{original}\n{result}");
     }
 
     // ---------- бот ----------
@@ -249,7 +322,7 @@ public partial class CoreService
         }
         lastStatusKey = "";
         var state = !cfg.ReadingEnabled ? "выключено"
-            : !ReadingPaths.ModelReady ? "включено, но распознавание речи ещё готовится" + (modelNote.Length > 0 ? $" ({modelNote})" : "")
+            : !SpeechReady ? "включено, но распознавание речи ещё готовится" + (modelNote.Length > 0 ? $" ({modelNote})" : "")
             : "включено";
         await tg.Send(chat,
             $"📖 Чтение вслух: {state}.\n\n" +

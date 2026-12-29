@@ -75,6 +75,7 @@ public class Tg
             new { command = "give", description = "Добавить минуты к балансу: /give 30" },
             new { command = "open", description = "Открыть сейчас: /open 30" },
             new { command = "lock", description = "Наказание: заблокировать до конца дня" },
+            new { command = "unlock", description = "Снять блокировку, не добавляя минут" },
             new { command = "hours", description = "Разрешённые часы" },
             new { command = "limit", description = "Лимит в день: /limit 3ч" },
             new { command = "closed", description = "Тренировки: /closed вт,чт 17:00-18:30" },

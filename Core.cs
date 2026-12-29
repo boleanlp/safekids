@@ -101,6 +101,8 @@ public class InboxRequest
     public string Book { get; set; }
     public int Page { get; set; }
     public List<RecWord> Words { get; set; }
+    /// Чем распознано: tiny или vosk (для журнала).
+    public string Engine { get; set; }
 }
 
 public class AppState
@@ -232,6 +234,15 @@ public static class Store
         }
         if (exists) Log.Write("data lost, starting empty: " + path);
         return Done(path, exists ? LoadResult.Lost : LoadResult.Missing, new T());
+    }
+
+    /// Файл на месте? Если он пропал, а копия цела — возвращает его из копии.
+    public static bool Recover<T>(string path) where T : new()
+    {
+        if (File.Exists(path)) return true;
+        if (!File.Exists(Backup(path))) return false;
+        Load<T>(path);
+        return File.Exists(path);
     }
 
     static bool TryRead<T>(string path, out T value)

@@ -161,12 +161,12 @@ public class AgentContext : ApplicationContext
         {
             lastEventId = e.Id;
             if (e.User != null && !string.Equals(e.User, User, StringComparison.OrdinalIgnoreCase)) continue;
-            if (e.Ok != null)
+            if (e.Book != null)
             {
                 if (ReadingOpen) ReadingAnswer?.Invoke(e); else Say(e.Text);
             }
             else Say(e.Text);
-            if (e.Ok == null && !e.Text.Contains("Ждём ответа")) AskWaiting = false;
+            if (e.Book == null && !e.Text.Contains("Ждём ответа")) AskWaiting = false;
         }
         if (AskWaiting && (DateTime.UtcNow - lastRequestUtc).TotalSeconds > 60) AskWaiting = false;
         if (!sessionAway) eyes.Tick(Stale ? null : status);
