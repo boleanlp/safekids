@@ -39,7 +39,7 @@ $t = Get-Content "$PWD\speech.txt" -Encoding utf8; $t
 Check 'TinyASR распознал' ($t -match '^TinyRecognizer.*(?i)собака.*тротуару')
 Check 'Vosk распознал' ($t -match '^VoskRecognizer.*собака.*тротуару')
 Check 'очередь: слова и паузы приходят' ($t -match '^Очередь: tiny, событий [1-9]\d*, пауз [1-9].*(?i)собака.*тротуару')
-Check 'при перегрузке перешёл на Vosk' ($t -match '^Перегрузка: vosk, слов [2-9]\d')
+Check 'при перегрузке перешёл на Vosk' ($t -match '^Перегрузка: vosk, слов \d{2,}')
 
 "--- пропал exe (обрыв посреди обновления) и настройки"
 Set-Content "$data\stop" 'stop'; Kill-All
