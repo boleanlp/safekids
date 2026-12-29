@@ -149,6 +149,10 @@ public partial class CoreService
         await WholeLoop();
         await BadConnection();
         Warnings();
+        Matching();
+        await PageAsk();
+        await LockAndRead();
+        await ConfigLost();
         Console.WriteLine($"\n{passed} ok, {failed} failed");
         Environment.Exit(failed == 0 ? 0 : 1);
     }
@@ -385,6 +389,136 @@ public partial class CoreService
         await c.WelcomeBack(c.Bot(), first);
         await c.FlushNotices();
         Check("связь пропала при возвращении: пропущенная команда всё равно названа", fake.All.Contains("/lock"), fake.All);
+    }
+
+    const string Page = "Молодая рыжая собака, помесь такса с дворняжкой, очень похожая мордой на лисицу, бегала взад и вперёд по тротуару и беспокойно оглядывалась по сторонам. " +
+        "Изредка она останавливалась и, плача, приподнимая то одну озябшую лапу, то другую, старалась дать себе отчёт: как это могло случиться, что она заблудилась? " +
+        "Она отлично помнила, как она провела день и как в конце концов попала на этот незнакомый тротуар. День начался с того, что её хозяин, столяр Лука Александрыч, надел шапку, " +
+        "взял под мышку какую-то деревянную штуку, завёрнутую в красный платок, и крикнул что-то. Услышав своё имя, помесь такса с дворняжкой вышла из-под верстака, где она спала на стружках, " +
+        "сладко потянулась и побежала за хозяином. Заказчики Луки Александрыча жили ужасно далеко, было их двадцать пять.";
+
+    static void Matching()
+    {
+        Console.WriteLine("Поиск прочитанных слов");
+        var page = Words.Of(Page);
+        ReadMatch.Result Find(string heard, HashSet<string> names = null) => ReadMatch.Find(page, heard.Split(' ').SelectMany(Words.Heard).ToList(), names);
+        int At(string w, int from = 0) => page.FindIndex(from, x => x == w);
+        var all = Find(Page);
+        Check("вся страница прочитана", all.Percent == 100 && all.Place == page.Count - 1, all.Percent + " " + all.Place);
+        Check("тишина: ничего", Find("").Count == 0 && Find("").Place == -1);
+        Check("одно чужое слово не уводит вниз", Find("хозяином").Place == -1 && Find("хозяином").Count == 0);
+        var r = Find("молодая рыжая собака помесь такса хозяином с дворняжкой очень");
+        Check("слово снизу страницы не прокручивает её", r.Place == At("очень"), r.Place.ToString());
+        r = Find("молодая рыжая собака с дворняжкой очень похожая мордой на лисицу помесь такса");
+        Check("вернулся за пропущенными словами: засчитаны, место прежнее", r.Read[At("помесь")] && r.Read[At("такса")] && r.Place == At("лисицу"), r.Place.ToString());
+        r = Find("молодая рыжая собака помесь такса с дворняжкой мордой на лисицу бегала похожая");
+        Check("одно повторённое слово засчитано", r.Read[At("похожая")]);
+        var half1 = string.Join(' ', page.Where((_, i) => i % 5 is 0 or 1 or 2)); var half2 = string.Join(' ', page.Where((_, i) => i % 5 is 3 or 4 or 0));
+        Check("два чтения складываются", Find(half1).Percent < 65 && Find(half1 + " " + half2).Percent > 90, Find(half1).Percent + " " + Find(half1 + " " + half2).Percent);
+        r = Find("взял под мышку какую-то деревянную штуку завернутую в красный платок и крикнул что-то услышав своё имя");
+        Check("слова с дефисом", r.Read[At("какую") + 1] && r.Read[At("что", At("крикнул")) + 1], r.Count.ToString());
+        r = Find("жили ужасно далеко было их 25");
+        Check("числа цифрами", r.Read[^1] && r.Read[^2], r.Count.ToString());
+        Check("2681 словами", string.Join(' ', Numbers.ToWords(2681)) == "два тысяча шестьсот восемьдесят один" && Words.Like("две", "два") && Words.Like("тысячи", "тысяча"));
+        var names = ReadMatch.NamesIn(Page);
+        Check("имена найдены", names.Contains("александрыч") && names.Contains("лука") && !names.Contains("она") && !names.Contains("день"), string.Join(' ', names));
+        var noNames = string.Join(' ', page.Where(w => !names.Contains(w)));
+        r = Find(noNames, names);
+        Check("нерасслышанные имена не мешают", r.Percent == 100 && r.Read[At("александрыч")], r.Percent.ToString());
+        r = Find("жили были дед и баба и была у них курочка ряба снесла курочка яичко не простое а золотое дед бил бил не разбил баба била била не разбила мышка бежала хвостиком махнула яичко упало и разбилось дед плачет баба плачет а курочка кудахчет", names);
+        Check("другой текст не засчитать", r.Percent < 20, r.Percent.ToString());
+        r = Find(string.Join(' ', page.OrderBy(w => w)), names);
+        Check("слова вразнобой не засчитать", r.Percent < 45, r.Percent.ToString());
+        // Чтение подряд, где часть слов потеряна или услышана неверно: место чтения не должно убегать вперёд.
+        int worst = 0, lost = 0;
+        for (int seed = 0; seed < 30; seed++)
+        {
+            var rnd = new Random(seed);
+            var said = new List<string>();
+            for (int i = 0; i < page.Count; i++)
+            {
+                double x = rnd.NextDouble(), loss = 0.1 + 0.2 * (seed % 3);
+                if (x > loss) said.Add(page[i]);
+                else if (x < loss / 2) said.Add(page[rnd.Next(page.Count)]); // услышал другое слово, как назло, с этой же страницы
+                int place = ReadMatch.Find(page, said, names).Place;
+                worst = Math.Max(worst, place - i);
+                if (i > 20 && place < i - 25) lost++;
+            }
+        }
+        Check("страница не прыгает", worst <= 9 && lost == 0, $"вперёд {worst}, отстало {lost}");
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        for (int i = 0; i < 20; i++) Find(string.Join(' ', Enumerable.Repeat(Page, 4)), names);
+        Check("быстро", clock.ElapsedMilliseconds / 20 < 60, clock.ElapsedMilliseconds / 20 + " мс");
+    }
+
+    static InboxRequest Bad(int page, string kind) => new() { Kind = kind, User = "Миша", Book = "b1", Page = page, Engine = "tiny",
+        Words = Enumerable.Range(0, 40).Select(i => new RecWord { W = "мама", S = i, E = i + 0.5 }).ToList() };
+
+    static async Task PageAsk()
+    {
+        Console.WriteLine("Просьба засчитать страницу");
+        Fresh();
+        var c = Make();
+        await c.HandlePageAsk(Bad(0, "heard"), false);
+        Check("ушёл со страницы: только запись в журнал", fake.Calls.Count == 0 && File.ReadAllText(Paths.LogFile).Contains("heard: мама мама"));
+        await c.HandlePageAsk(Bad(0, "askpage"), true);
+        Check("родителю пришла просьба", fake.All.Contains("просит засчитать стр. 1") && fake.All.Contains("pg:y:1"), fake.All);
+        Check("ребёнку подтверждение без зачёта", c.events[^1].Ok == null && c.st.BookProgress.GetValueOrDefault("b1") == 0);
+        await c.HandlePageAsk(Bad(0, "askpage"), true);
+        Check("вторая такая же не уходит", fake.Calls.Count(x => x.method == "sendMessage") == 1);
+        async Task Press(string d) { fake.Press(d); await c.Handle(JsonDocument.Parse(fake.Updates[^1]).RootElement); }
+        await Press("pg:n:1");
+        Check("отказ: страница на месте", c.events[^1].Ok == false && c.st.BookProgress.GetValueOrDefault("b1") == 0);
+        c.lastPageAsk = DateTime.MinValue;
+        await c.HandlePageAsk(Bad(0, "askpage"), true);
+        await Press("pg:y:2");
+        Check("засчитано", c.events[^1].Ok == true && c.st.BookProgress["b1"] == 1 && c.st.ReadPagesToday == 1, c.LastEvent);
+        await Press("pg:y:2");
+        Check("второе нажатие ничего не меняет", c.st.ReadPagesToday == 1 && fake.All.Contains("неактуальна"));
+    }
+
+    static async Task LockAndRead()
+    {
+        Console.WriteLine("Блокировка");
+        Fresh();
+        var c = Make();
+        await c.Command(1, "/lock", 1);
+        Check("под сообщением кнопка «Снять блокировку»", fake.All.Contains("Снять блокировку") && fake.All.Contains("\"ul\""), fake.All);
+        Check("читать можно", c.ReadingStatusNow().Allowed, c.ReadingStatusNow().Note);
+        for (int i = 0; i < 2; i++) c.ReadPage(i);
+        Check("страницы и минуты засчитаны", c.st.BookProgress["b1"] == 2 && c.st.ReadMinutesToday > 0);
+        Check("ребёнку честно сказано", c.events.Any(e => e.Text.Contains("если родитель сегодня снимет блокировку")), c.LastEvent);
+        Check("компьютер закрыт", c.Evaluate(DateTime.UtcNow).locked);
+        c.StartSession("Миша");
+        Check("начать нельзя", !c.st.Session);
+        int left = c.LeftMinutes(DateTime.UtcNow);
+        fake.Press("ul");
+        await c.Handle(JsonDocument.Parse(fake.Updates[^1]).RootElement);
+        Check("снята, минуты те же", !c.ForceLocked(DateTime.UtcNow) && c.LeftMinutes(DateTime.UtcNow) == left && c.st.GiftMinutes == 0 && left == 180 + c.st.ReadMinutesToday, left.ToString());
+        Check("сам компьютер не открылся", c.Evaluate(DateTime.UtcNow).locked);
+        c.StartSession("Миша");
+        Check("теперь начать можно", c.st.Session);
+        await c.Command(1, "/unlock", 1);
+        Check("повторно: блокировки нет", fake.All.Contains("Блокировки сейчас нет"));
+    }
+
+    static async Task ConfigLost()
+    {
+        Console.WriteLine("Пропали настройки");
+        Fresh();
+        var c = Make();
+        c.SaveConfig();
+        File.Delete(Paths.ConfigFile);
+        await c.Tick();
+        Check("на ходу: вернулись из копии, служба работает", File.Exists(Paths.ConfigFile) && !c.exiting && c.cfg.BotToken == "111:SECRET" && c.cfg.Limits[0] == 180);
+        File.Delete(Paths.ConfigFile);
+        var d = new CoreService();
+        var run = Task.Run(d.Run);
+        await Task.Delay(1500);
+        Check("при запуске: тоже", !run.IsCompleted && d.cfg?.PinHash == "x");
+        File.WriteAllText(Paths.StopFile, "");
+        await Task.WhenAny(run, Task.Delay(5000));
+        File.Delete(Paths.StopFile);
     }
 
     /// Время идёт как в службе: конец сеанса каждую секунду пересчитывается и чуть сдвигается.

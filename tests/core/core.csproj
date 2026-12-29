@@ -9,6 +9,6 @@
     <RootNamespace>SafeKids</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../../Core.cs;../../Reading.cs;../../Schedule.cs;../../Telegram.cs;../../Service*.cs" />
+    <Compile Include="../../Core.cs;../../Reading.cs;../../ReadMatch.cs;../../Schedule.cs;../../Telegram.cs;../../Service*.cs" />
   </ItemGroup>
 </Project>

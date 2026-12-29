@@ -204,6 +204,8 @@ public partial class CoreService
         {
             "g" when p.Length > 1 => $"+{p[1]} мин",
             "d" => "«Отказать»",
+            "ul" => "«Снять блокировку»",
+            "pg" => "засчитать страницу",
             "bk" => "список книг",
             _ => "расписание",
         };
@@ -465,6 +467,8 @@ public partial class CoreService
     {
         if (DateTime.UtcNow < nextTaskCheck) return;
         nextTaskCheck = DateTime.UtcNow.AddMinutes(10);
+        // Первый раз — через 3 минуты после запуска: раз служба работает, версия исправна.
+        try { Rescue.Keep(refresh: true); } catch (Exception e) { Log.Write("rescue copy: " + e.Message); }
         try
         {
             if (Installer.TasksHealthy()) { tasksWarned = false; return; }

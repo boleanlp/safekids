@@ -66,7 +66,7 @@ Check 'расписание и лимит сохранились' ($c.Schedule -
 Check 'место в книге сохранилось' ($s.BookProgress.kashtanka -eq 4) ($s | ConvertTo-Json)
 Check 'потраченное время сохранилось' ([Math]::Abs($s.SpentSeconds - 1800) -lt 5) $s.SpentSeconds
 Check 'копия места в книге создана' ((Get-Content "$data\private\progress.json" -Raw) -match 'kashtanka')
-foreach ($t in 'SafeKids', 'SafeKidsCore', 'SafeKidsUpdate') { Check "задача $t" ((Get-ScheduledTask $t).State -ne 'Disabled') }
+foreach ($t in 'SafeKids', 'SafeKidsCore', 'SafeKidsUpdate', 'SafeKidsRescue') { Check "задача $t" ((Get-ScheduledTask $t).State -ne 'Disabled') }
 
 "--- экраны"
 $row = $H - 68 - 28 - 112 + 56; $bw = ($W - 96 - 36) / 3; $x1 = 48 + $bw / 2; $x2 = $x1 + $bw + 18
@@ -101,11 +101,14 @@ Start-Sleep 2; Shot '11-pin-open'
 
 "--- чтение и тёплый свет"
 $st = State; $st.GrantUntilUtc = '0001-01-01T00:00:00'
+# Родитель заблокировал компьютер: читать всё равно можно.
+$st.ForceLockUntilUtc = (Get-Date).ToUniversalTime().AddHours(6).ToString('o')
 Set-Content "$data\stop" 'stop'; Wait-For { -not (Get-Process SafeKids -ErrorAction SilentlyContinue) } 8 | Out-Null
 $st | ConvertTo-Json | Set-Content "$data\private\state.json" -Encoding utf8; Remove-Item "$data\stop"
 Start-ScheduledTask SafeKidsCore
 Check 'распознавание речи скачалось' (Wait-For { (Status).Reading.Allowed } 120) ((Status).Reading.Note)
-Wait-For { Agent } 30 | Out-Null; Start-Sleep 4
+Check 'заблокировано, но читать можно' ((Status).Locked -and -not (Status).CanStart -and (Status).Reading.Allowed)
+Wait-For { Agent } 30 | Out-Null; Start-Sleep 4; Shot '11b-locked'
 Click $x2 $row; Start-Sleep 2; Shot '12-books'
 Click ($W / 2) 186; Start-Sleep 12; Shot '13-reading'
 $rw = [Math]::Min(1000, $W - 80); $rr = ($W + $rw) / 2

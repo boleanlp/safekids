@@ -33,6 +33,20 @@ static class Program
             return;
         }
 
+        // Спасательная копия: своя задача планировщика, свой файл.
+        if (args.Contains("--rescue"))
+        {
+            if (Installer.IsAdmin()) Rescue.Run();
+            return;
+        }
+
+        // Проверка распознавания на этом компьютере: --speech-test запись.wav результат.txt
+        if (args.Contains("--speech-test"))
+        {
+            if (args.Length >= 3) File.WriteAllText(args[2], SpeechListener.Test(args[1]));
+            return;
+        }
+
         // Проверка обновления из файла (только от администратора).
         if (args.Contains("--install-file"))
         {

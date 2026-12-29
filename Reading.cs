@@ -57,6 +57,7 @@ public static class ReadingPaths
     public static string ModelDir => Path.Combine(ModelsDir, ModelName);
     public static bool ModelReady => File.Exists(Path.Combine(ModelDir, "am", "final.mdl")) && File.Exists(Path.Combine(ModelDir, "ready"));
     /// Библиотеки распознавания речи (служба скачивает их; ребёнок может только читать).
+    public static string TinyDir => Path.Combine(Paths.PublicDir, "tinyasr");
     public static string VoskDir => Path.Combine(Paths.PublicDir, "vosk");
 }
 
@@ -77,6 +78,7 @@ public static class Words
     public static bool Like(string a, string b)
     {
         if (a == b) return true;
+        if (Numbers.Base(a) == Numbers.Base(b)) return true;
         int min = Math.Min(a.Length, b.Length);
         if (min <= 2) return false;
         int prefix = 0;
@@ -107,25 +109,16 @@ public static class Words
         return prev[b.Length];
     }
 
-    /// Какие слова страницы прочитаны: выравнивание по порядку (наибольшая общая подпоследовательность).
-    /// Пропуски, повторы и посторонние слова не мешают, но и не засчитываются.
-    public static bool[] Match(IReadOnlyList<string> page, IReadOnlyList<string> heard)
+    static readonly Regex HeardRx = new(@"\p{L}+|\d+", RegexOptions.Compiled);
+
+    /// Услышанный кусок словами: «что-то» — два слова (так же, как на странице), «25» — «двадцать пять».
+    public static IEnumerable<string> Heard(string token)
     {
-        int n = page.Count, m = heard.Count;
-        var res = new bool[n];
-        if (n == 0 || m == 0) return res;
-        var dp = new int[n + 1, m + 1];
-        for (int i = n - 1; i >= 0; i--)
-            for (int j = m - 1; j >= 0; j--)
-                dp[i, j] = Like(page[i], heard[j]) ? dp[i + 1, j + 1] + 1 : Math.Max(dp[i + 1, j], dp[i, j + 1]);
-        int x = 0, y = 0;
-        while (x < n && y < m)
+        foreach (Match m in HeardRx.Matches(token ?? ""))
         {
-            if (Like(page[x], heard[y]) && dp[x, y] == dp[x + 1, y + 1] + 1) { res[x] = true; x++; y++; }
-            else if (dp[x + 1, y] >= dp[x, y + 1]) x++;
-            else y++;
+            if (!char.IsDigit(m.Value[0])) yield return Norm(m.Value);
+            else if (long.TryParse(m.Value, out var n)) foreach (var w in Numbers.ToWords(n)) yield return w;
         }
-        return res;
     }
 }
 
@@ -134,13 +127,15 @@ public class Book
     public string Id = "";
     public string Text = "";
     public List<string> Pages = new();
+    /// Имена и названия: они не обязательны, распознавание их часто не знает.
+    public HashSet<string> Names = new();
 
     const int MinWords = 70, TargetWords = 100, MaxWords = 140;
 
     public static Book Load(string id)
     {
         var text = File.ReadAllText(ReadingPaths.BookFile(id), Encoding.UTF8);
-        return new Book { Id = id, Text = text, Pages = Paginate(text) };
+        return new Book { Id = id, Text = text, Pages = Paginate(text), Names = ReadMatch.NamesIn(text) };
     }
 
     /// Делит текст на страницы примерно по 100 слов, по границам предложений.

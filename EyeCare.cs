@@ -71,10 +71,12 @@ public class EyeCare
     }
 }
 
-/// Настройки экрана чтения, которые выбирает ребёнок (размер букв). Лежат в его профиле.
+/// Настройки экрана чтения (размер букв, подходящее распознавание речи). Лежат в его профиле.
 public static class ChildPrefs
 {
-    public class Data { public float ReadSize { get; set; } = 32; }
+    public class Data { public float ReadSize { get; set; } = 32; /* когда TinyASR не успевал за речью */ public DateTime TinySlowUtc { get; set; } }
+
+    static readonly object L = new();
 
     static string FilePath => Path.Combine(Path.GetDirectoryName(Log.LocalLog)!, "ui.json");
 
@@ -88,7 +90,12 @@ public static class ChildPrefs
         catch { return new Data(); }
     }
 
-    public static void Save(Data d)
+    public static void Change(Action<Data> set)
+    {
+        lock (L) { var d = Load(); set(d); Save(d); }
+    }
+
+    static void Save(Data d)
     {
         try { Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!); File.WriteAllText(FilePath, JsonSerializer.Serialize(d)); }
         catch (Exception e) { Log.Write("prefs: " + e.Message); }

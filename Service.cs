@@ -36,7 +36,7 @@ public partial class CoreService
         using var mutex = new Mutex(true, @"Global\SafeKidsCore", out bool first);
         if (!first) return;
         try { Installer.MigrateData(); } catch (Exception e) { Log.Write("migrate: " + e.Message); }
-        if (File.Exists(Paths.StopFile) || !File.Exists(Paths.ConfigFile)) return;
+        if (File.Exists(Paths.StopFile) || !Store.Recover<AppConfig>(Paths.ConfigFile)) return;
         LoadConfig();
         st = Store.Load<AppState>(Paths.StateFile);
         Log.Write($"core started {Updater.CurrentText}, tz {tz.Id}");
@@ -153,6 +153,26 @@ public partial class CoreService
         return endUtc;
     }
 
+    static readonly object UnlockButton = new { inline_keyboard = new[] { new[] { Tg.Btn("🔓 Снять блокировку", "ul") } } };
+
+    /// Снимает ручную блокировку, ничего не добавляя: дальше действуют расписание и остаток минут.
+    string Unlock()
+    {
+        var nowUtc = DateTime.UtcNow;
+        RollDay(nowUtc);
+        if (!ForceLocked(nowUtc)) return "Блокировки сейчас нет.";
+        st.ForceLockUntilUtc = DateTime.MinValue;
+        SaveState();
+        lastStatusKey = "";
+        Log.Write("force lock removed via telegram");
+        Emit(null, "Родитель снял блокировку.");
+        var left = $"Осталось на сегодня {LeftMinutes(nowUtc)} мин";
+        return "🔓 Блокировка снята, минуты не добавлены. " +
+            (!InHours(nowUtc) ? $"Сейчас закрыто по расписанию. {HoursLockedInfo(nowUtc)}. {left}."
+             : LeftSeconds(nowUtc) > 0 ? $"{left}: ребёнок может нажать «Начать»."
+             : "Но время на сегодня закончилось: добавить можно через /give 30.");
+    }
+
     void Emit(string user, string text)
     {
         events.Add(new AgentEvent { Id = ++eventId, User = user, Text = text });
@@ -167,7 +187,7 @@ public partial class CoreService
         await gate.WaitAsync();
         try
         {
-            if (File.Exists(Paths.StopFile) || !File.Exists(Paths.ConfigFile)) { exiting = true; return; }
+            if (File.Exists(Paths.StopFile) || !Store.Recover<AppConfig>(Paths.ConfigFile)) { exiting = true; return; }
             if (File.GetLastWriteTimeUtc(Paths.ConfigFile) != cfgStamp) { LoadConfig(); Log.Write("config reloaded"); lastStatusKey = ""; }
             CheckTimeZone();
             AccountTime(DateTime.UtcNow);
@@ -275,6 +295,7 @@ public partial class CoreService
             if (req.Kind == "time") await RequestTime(req.User, req.Minutes is 15 or 30 or 60 ? req.Minutes : 30);
             else if (req.Kind == "pin") TryPin(req.User, req.Pin ?? "");
             else if (req.Kind == "read") HandleReading(req);
+            else if (req.Kind is "askpage" or "heard") await HandlePageAsk(req, req.Kind == "askpage");
             else if (req.Kind == "start") StartSession(req.User);
             else if (req.Kind == "stop") StopSession(req.User);
             else if (req.Kind == "break") StartBreak();
@@ -433,6 +454,13 @@ public partial class CoreService
                 await tg.Answer(cqId, "Отказано");
                 await tg.Edit(chat, msgId, $"{original}\n❌ Отказано");
             }
+            else if (p[0] == "ul")
+            {
+                var res = Unlock();
+                await tg.Answer(cqId, "Готово");
+                await tg.Edit(chat, msgId, $"{original}\n\n{res}");
+            }
+            else if (p[0] == "pg") await PageAskCallback(chat, msgId, cqId, original, p);
             else if (p[0] == "bk")
             {
                 await tg.Answer(cqId, "");
@@ -467,7 +495,8 @@ public partial class CoreService
         if (cmd.Contains('@')) cmd = cmd[..cmd.IndexOf('@')];
 
         if (lower.StartsWith("📊") || cmd == "/status")
-            await tg.Send(chat, StatusText(), Tg.ParentKeyboard);
+            await tg.Send(chat, StatusText(), ForceLocked(DateTime.UtcNow) ? UnlockButton : Tg.ParentKeyboard);
+        else if (cmd == "/unlock") await tg.Send(chat, Unlock(), Tg.ParentKeyboard);
         else if (lower.StartsWith("🔓") || cmd == "/open")
         {
             int min = 60;
@@ -494,7 +523,8 @@ public partial class CoreService
             Emit(null, "Родитель заблокировал компьютер до конца дня.");
             var next = eff.NextWindowStart(Local(st.ForceLockUntilUtc).AddSeconds(-1));
             var when = next == null ? "" : $"\nДальше всё по расписанию: откроется {Schedule.When(next.Value, Local(DateTime.UtcNow))}.";
-            await tg.Send(chat, $"🔒 Компьютер {ChildName} заблокирован до конца дня. Баланс и чтение сегодня не работают.{when}\nЧтобы открыть раньше, нажмите «🔓 Открыть на 1 час».", Tg.ParentKeyboard);
+            await tg.Send(chat, $"🔒 Компьютер {ChildName} заблокирован до конца дня.{when}\n\nКниги вслух читать можно: место сохранится, а минуты за чтение заработают, только если вы сегодня снимете блокировку.\n" +
+                "«Снять блокировку» вернёт всё как было, без новых минут. «🔓 Открыть на 1 час» снимет её и добавит час.", UnlockButton);
         }
         else if (lower.StartsWith("📅") || cmd is "/schedule" or "/hours")
         {
@@ -563,6 +593,7 @@ public partial class CoreService
                 "🎁 /give 30 — добавить 30 минут к сегодняшнему балансу\n" +
                 "🔓 /open 30 — открыть прямо сейчас (+30 мин)\n" +
                 "🔒 /lock — наказание: заблокировать до конца дня\n" +
+                "🔓 /unlock — снять эту блокировку, не добавляя минут\n" +
                 "📅 /hours — разрешённые часы (когда вообще можно)\n" +
                 "⏳ /limit 3ч — сколько можно в день (/limit будни 3ч; выходные 4ч)\n" +
                 "🏃 /closed вт,чт 17:00-18:30 — тренировки, компьютер закрыт\n" +
