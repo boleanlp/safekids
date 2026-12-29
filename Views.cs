@@ -344,7 +344,7 @@ public class ReadView : View
         else p.Para(Note, bx, footY - 8, bw, Fonts.Heavy, 16, 21, t.Ink, maxLines: 2);
         p.Fill(new RectangleF(bx, footY + 42, bw, 12), 6, t.Track);
         if (Progress > 0) p.Fill(new RectangleF(bx, footY + 42, Math.Max(12, bw * Math.Min(1, Progress)), 12), 6, t.Ok);
-        p.TextButton("next", new RectangleF(right - nw, footY, nw, 64), Look.Main, NextText, 20, Next, NextEnabled);
+        p.TextButton("next", new RectangleF(right - nw, footY, nw, 64), Look.Main, NextText, NextText.Length > 15 ? 18 : 20, Next, NextEnabled);
     }
 }
 

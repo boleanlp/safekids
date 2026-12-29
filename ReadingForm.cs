@@ -99,7 +99,7 @@ public class ReadingForm : CanvasForm
         if (match.Need > 0 && match.Got == match.Need) return "Вся страница прочитана";
         if (Stuck && !ReadEnough)
             return asked ? "Родитель получил просьбу. Можно подождать или прочитать ещё раз"
-                : "Я разобрал не все слова. Повтори чёрные слова или попроси родителя засчитать";
+                : "Я разобрал не все слова. Повтори незакрашенные или спроси родителя";
         if (r.TodayMinutes >= r.CapMinutes) return "Слушаю. Минут уже максимум, но место в книге сохранится";
         int need = r.WordsPerUnit - r.Bank - match.Count;
         return need > 0 ? $"Слушаю. До +{r.MinutesPerUnit} минут: {need} {Ru.Plural(need, "слово", "слова", "слов")}" : $"Слушаю. +{r.MinutesPerUnit} минут уже есть, дочитай страницу";
