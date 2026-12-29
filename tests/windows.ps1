@@ -107,7 +107,8 @@ Set-Content "$data\stop" 'stop'; Wait-For { -not (Get-Process SafeKids -ErrorAct
 $st | ConvertTo-Json | Set-Content "$data\private\state.json" -Encoding utf8; Remove-Item "$data\stop"
 Start-ScheduledTask SafeKidsCore
 Check 'распознавание речи скачалось' (Wait-For { (Status).Reading.Allowed } 120) ((Status).Reading.Note)
-Check 'заблокировано, но читать можно' ((Status).Locked -and -not (Status).CanStart -and (Status).Reading.Allowed)
+# Статус мог остаться от прежней службы: ждём свежий.
+Check 'заблокировано, но читать можно' (Wait-For { $s = Status; $s.Locked -and -not $s.CanStart -and $s.Info -like 'Родитель заблокировал*' -and $s.Reading.Allowed } 30) ((Status).Info)
 Wait-For { Agent } 30 | Out-Null; Start-Sleep 4; Shot '11b-locked'
 Click $x2 $row; Start-Sleep 2; Shot '12-books'
 Click ($W / 2) 186; Start-Sleep 12; Shot '13-reading'
